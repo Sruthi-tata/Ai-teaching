@@ -13,6 +13,9 @@ class VectorStore:
             name="documents",
             metadata={"hnsw:space": "cosine"}
         )
+        # Initialize embedding model once
+        from sentence_transformers import SentenceTransformer
+        self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
     
     def add_documents(self, documents: List[str], metadata: List[Dict[str, Any]], ids: List[str]) -> List[str]:
         """Add documents to vector store."""
@@ -29,8 +32,11 @@ class VectorStore:
     def search_documents(self, query: str, n_results: int = 5) -> Dict[str, Any]:
         """Search for similar documents."""
         try:
+            # Use pre-initialized embedding model
+            query_embedding = self.embedding_model.encode([query]).tolist()
+            
             results = self.collection.query(
-                query_texts=[query],
+                query_embeddings=query_embedding,
                 n_results=n_results
             )
             return results

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './pages/ProtectedRoute';
@@ -15,6 +15,9 @@ import Summarization from './components/features/Summarization';
 import Flashcards from './components/features/Flashcards';
 import QA from './components/features/QA';
 import LecturePlan from './components/features/LecturePlan';
+import ContentGap from './components/features/ContentGap';
+import DocumentComparison from './components/features/DocumentComparison';
+import AssignmentGenerator from './components/features/AssignmentGenerator';
 
 function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -54,10 +57,11 @@ function App() {
                           <Route path="/flashcards" element={<Flashcards />} />
                           <Route path="/qa" element={<QA />} />
                           <Route path="/lecture-plan" element={<LecturePlan />} />
-                          
+                          <Route path="/content-gap" element={<ContentGap />} />
+<Route path="/document-comparison" element={<DocumentComparison />} />
+<Route path="/assignment-generator" element={<AssignmentGenerator />} />
+
                           {/* Placeholder routes for other features */}
-                          <Route path="/content-gap" element={<div className="p-6"><h1 className="text-2xl font-bold">Content Gap Detector - Coming Soon</h1></div>} />
-                          <Route path="/document-comparison" element={<div className="p-6"><h1 className="text-2xl font-bold">Document Comparison - Coming Soon</h1></div>} />
                           <Route path="/assignment" element={<div className="p-6"><h1 className="text-2xl font-bold">Assignment Generation - Coming Soon</h1></div>} />
                           
                           {/* Default redirect */}

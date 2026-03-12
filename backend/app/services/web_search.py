@@ -28,7 +28,7 @@ class WebSearchService:
                 include_answer=True,
                 include_raw_content=True,
                 max_results=max_results,
-                include_domains=["edu", "org", "gov"]  # Prioritize academic sources
+                include_domains=["*.edu", "*.org", "*.gov"]  # Prioritize academic sources
             )
             
             # Format the search results

@@ -83,14 +83,19 @@ class LecturePlanRequest(FeatureRequest):
 
 class ContentGapRequest(FeatureRequest):
     reference_syllabus: str
+    difficulty: Optional[str] = None  # Beginner, Intermediate, Advanced
 
 
-class DocumentComparisonRequest(BaseModel):
-    document1_id: int
-    document2_id: int
+class DocumentComparisonRequest(FeatureRequest):
+    document_a_id: int
+    document_b_id: int
+    focus_areas: Optional[List[str]] = None  # Optional specific areas to focus on
 
 
-class AssignmentRequest(FeatureRequest):
+class AssignmentGeneratorRequest(FeatureRequest):
+    document_id: int
     number_of_questions: int
-    difficulty_levels: List[str]
-    question_types: List[str]
+    total_marks: int
+    difficulty_level: str  # "beginner", "intermediate", "advanced"
+    question_types: List[str]  # ["multiple_choice", "short_answer", "essay", "true_false"]
+    topics: List[str]  # Specific topics to focus on

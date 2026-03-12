@@ -3,7 +3,7 @@ from .documents import (
     DocumentCreate, DocumentResponse, DocumentChunkResponse,
     SummarizationRequest, FlashcardsRequest, QARequest,
     LecturePlanRequest, ContentGapRequest, DocumentComparisonRequest,
-    AssignmentRequest, FeatureResponse
+    AssignmentGeneratorRequest, FeatureResponse
 )
 
 __all__ = [
@@ -11,5 +11,5 @@ __all__ = [
     "DocumentCreate", "DocumentResponse", "DocumentChunkResponse",
     "SummarizationRequest", "FlashcardsRequest", "QARequest",
     "LecturePlanRequest", "ContentGapRequest", "DocumentComparisonRequest",
-    "AssignmentRequest", "FeatureResponse"
+    "AssignmentGeneratorRequest", "FeatureResponse"
 ]

@@ -5,6 +5,11 @@ import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../common/LoadingSpinner';
 import ErrorMessage from '../common/ErrorMessage';
 
+// Extended form type that includes confirmPassword
+interface RegisterForm extends UserCreate {
+  confirmPassword: string;
+}
+
 const RegisterForm: React.FC = () => {
   const { register: registerUser } = useAuth();
   const [loading, setLoading] = useState(false);
@@ -15,15 +20,17 @@ const RegisterForm: React.FC = () => {
     handleSubmit,
     formState: { errors },
     watch,
-  } = useForm<UserCreate>();
+  } = useForm<RegisterForm>();
 
   const password = watch('password');
 
-  const onSubmit = async (data: UserCreate) => {
+  const onSubmit = async (data: RegisterForm) => {
     try {
       setLoading(true);
       setError(null);
-      await registerUser(data);
+      // Extract only UserCreate fields, exclude confirmPassword
+      const { confirmPassword, ...userData } = data;
+      await registerUser(userData);
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Registration failed. Please try again.');
     } finally {

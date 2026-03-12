@@ -1,13 +1,10 @@
 import apiService from './api';
-import { Document, DocumentChunk, FeatureResponse } from '../types/document';
+import { Document, DocumentChunk, FeatureResponse, ContentGapRequest, DocumentComparisonRequest, AssignmentGeneratorRequest } from '../types/document';
 import {
   SummarizationRequest,
   FlashcardsRequest,
   QARequest,
-  LecturePlanRequest,
-  ContentGapRequest,
-  DocumentComparisonRequest,
-  AssignmentRequest
+  LecturePlanRequest
 } from '../types/document';
 
 class DocumentService {
@@ -56,8 +53,8 @@ class DocumentService {
     return await apiService.post<FeatureResponse>('/api/features/document-comparison', request);
   }
 
-  async generateAssignment(request: AssignmentRequest): Promise<FeatureResponse> {
-    return await apiService.post<FeatureResponse>('/api/features/assignment', request);
+  async generateAssignment(request: AssignmentGeneratorRequest): Promise<FeatureResponse> {
+    return await apiService.post<FeatureResponse>('/api/features/assignment-generator', request);
   }
 }
 

@@ -98,11 +98,49 @@ export interface Session {
 
 export interface ContentGapRequest extends FeatureRequest {
   reference_syllabus: string;
+  difficulty?: 'Beginner' | 'Intermediate' | 'Advanced';
 }
 
-export interface DocumentComparisonRequest {
-  document1_id: number;
-  document2_id: number;
+export interface ContentAnalysis {
+  summary: string;
+  coverage_score: string;
+  topics: {
+    well_covered: TopicCoverage[];
+    weakly_covered: TopicCoverage[];
+    missing: MissingTopic[];
+  };
+  recommendations: string[];
+  sources_used: {
+    document: boolean;
+    web: boolean;
+  };
+}
+
+export interface TopicCoverage {
+  topic: string;
+  evidence?: string;
+  issue?: string;
+  recommendation?: string;
+}
+
+export interface MissingTopic {
+  topic: string;
+  recommendation: string;
+}
+
+export interface DocumentComparisonRequest extends FeatureRequest {
+  document_a_id: number;
+  document_b_id: number;
+  focus_areas?: string[];
+}
+
+export interface AssignmentGeneratorRequest extends FeatureRequest {
+  document_id: number;
+  number_of_questions: number;
+  total_marks: number;
+  difficulty_level: string;
+  question_types: string[];
+  topics: string[];
 }
 
 export interface AssignmentRequest extends FeatureRequest {

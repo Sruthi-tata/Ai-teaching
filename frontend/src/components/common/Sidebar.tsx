@@ -31,7 +31,7 @@ const sidebarItems: SidebarItem[] = [
   { name: 'Lecture Plan', path: '/lecture-plan', icon: BookOpen },
   { name: 'Content Gap Detector', path: '/content-gap', icon: Search },
   { name: 'Document Comparison', path: '/document-comparison', icon: GitCompare },
-  { name: 'Assignment Generation', path: '/assignment', icon: ClipboardList },
+  { name: 'Assignment Generator', path: '/assignment-generator', icon: ClipboardList },
 ];
 
 const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {

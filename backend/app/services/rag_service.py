@@ -66,13 +66,21 @@ class RAGService:
     ) -> List[Dict[str, Any]]:
 
         try:
+            print(f"RAG Query: {query}")  # Debug log
+            print(f"Document ID filter: {document_id}")  # Debug log
+            
             results = vector_store.search_documents(query, n_results=n_results)
+            print(f"Vector store results: {results}")  # Debug log
+            
             if not results or not results.get("documents"):
+                print("No documents found in vector store")  # Debug log
                 return []
 
             docs = results["documents"][0]
             metas = results.get("metadatas", [[]])[0]
             dists = results.get("distances", [[]])[0]
+
+            print(f"Found {len(docs)} documents")  # Debug log
 
             retrieved = []
 
@@ -80,7 +88,10 @@ class RAGService:
                 meta = metas[i] if i < len(metas) else {}
                 dist = dists[i] if i < len(dists) else 1.0
 
+                print(f"Document {i}: {meta.get('document_id')} vs filter {document_id}")  # Debug log
+
                 if document_id and meta.get("document_id") != document_id:
+                    print(f"Skipping document {i} - document_id mismatch")  # Debug log
                     continue
 
                 retrieved.append(
@@ -93,9 +104,11 @@ class RAGService:
                     }
                 )
 
+            print(f"Retrieved {len(retrieved)} chunks after filtering")  # Debug log
             return retrieved
 
         except Exception as e:
+            print(f"Error retrieving chunks: {e}")  # Debug log
             raise Exception(f"Error retrieving chunks: {str(e)}")
 
     # -------------------------
