@@ -35,10 +35,17 @@ class ApiService {
       },
       (error) => {
         if (error.response?.status === 401) {
-          // Token expired or invalid
+          // Token expired or invalid - try to refresh token
           localStorage.removeItem('access_token');
           localStorage.removeItem('user');
-          window.location.href = '/login';
+          
+          // Instead of redirecting, try to get a new token
+          // In a real app, you would have a refresh token endpoint
+          // For now, just clear storage and let user re-login
+          console.error('Token expired. Please log in again.');
+          
+          // Don't redirect immediately, return the error
+          return Promise.reject(error);
         }
         return Promise.reject(error);
       }

@@ -3,6 +3,11 @@ export interface User {
   email: string;
   name: string;
   department?: string;
+  branch?: string;
+  year?: number;
+  section?: string;
+  roll_number?: string;
+  role: 'teacher' | 'student';
   is_active: boolean;
 }
 
@@ -11,6 +16,11 @@ export interface UserCreate {
   password: string;
   name: string;
   department?: string;
+  branch?: string;
+  year?: number;
+  section?: string;
+  roll_number?: string;
+  role: 'teacher' | 'student';
 }
 
 export interface UserLogin {

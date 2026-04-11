@@ -86,16 +86,59 @@ class ContentGapRequest(FeatureRequest):
     difficulty: Optional[str] = None  # Beginner, Intermediate, Advanced
 
 
-class DocumentComparisonRequest(FeatureRequest):
+class DocumentComparisonRequest(BaseModel):
     document_a_id: int
     document_b_id: int
-    focus_areas: Optional[List[str]] = None  # Optional specific areas to focus on
+    focus_areas: Optional[List[str]] = None
 
 
-class AssignmentGeneratorRequest(FeatureRequest):
+class AssignmentGeneratorRequest(BaseModel):
     document_id: int
     number_of_questions: int
     total_marks: int
     difficulty_level: str  # "beginner", "intermediate", "advanced"
     question_types: List[str]  # ["multiple_choice", "short_answer", "essay", "true_false"]
     topics: List[str]  # Specific topics to focus on
+    duration_hours: Optional[int] = None
+
+
+class ExamPublishRequest(BaseModel):
+    title: str
+    assignment: Dict[str, Any]
+    start_time: datetime
+    duration_minutes: int
+    target_branch: Optional[str] = None
+    target_year: Optional[int] = None
+    target_section: Optional[str] = None
+
+
+class ExamListItem(BaseModel):
+    id: int
+    title: str
+    start_time: datetime
+    duration_minutes: int
+    status: str
+
+
+class StartExamResponse(BaseModel):
+    attempt_id: int
+    exam_id: int
+    title: str
+    started_at: datetime
+    ends_at: datetime
+    status: str
+
+
+class SaveAnswerRequest(BaseModel):
+    question_id: str
+    answer: Any
+
+
+class ManualSubmitRequest(BaseModel):
+    final_answers: Optional[Dict[str, Any]] = None
+
+
+class GradeAnswerRequest(BaseModel):
+    question_id: str
+    awarded_marks: float
+    feedback: Optional[str] = None

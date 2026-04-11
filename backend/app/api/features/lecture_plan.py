@@ -9,7 +9,7 @@ from ...services import rag_service, llm_service, web_search_service
 router = APIRouter()
 
 
-@router.post("", response_model=FeatureResponse)
+@router.post("/generate", response_model=FeatureResponse)
 async def generate_lecture_plan(
     request: LecturePlanRequest,
     current_user: User = Depends(get_current_active_user),

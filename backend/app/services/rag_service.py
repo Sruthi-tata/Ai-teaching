@@ -8,7 +8,6 @@ from .web_search_service import web_search_service
 from ..config import settings
 
 
-
 class RAGService:
     """Retrieval-Augmented Generation (RAG) service."""
 
@@ -17,9 +16,11 @@ class RAGService:
     # -------------------------
     async def ingest_document(self, db: Session, document_id: int) -> bool:
         try:
+            print("Ingesting document:", document_id)
+
             document = db.query(Document).filter(Document.id == document_id).first()
             if not document:
-                raise Exception(f"Document with id {document_id} not found")
+                raise Exception("Document not found")
 
             chunks = (
                 db.query(DocumentChunk)
@@ -32,23 +33,33 @@ class RAGService:
                 raise Exception("No chunks found")
 
             texts = [chunk.content for chunk in chunks]
+
             metadatas = [
                 {
                     "document_id": document_id,
                     "chunk_index": chunk.chunk_index,
-                    "filename": document.filename,
-                    "file_type": document.file_type,
                 }
                 for chunk in chunks
             ]
-            ids = [f"doc_{document_id}_chunk_{chunk.chunk_index}" for chunk in chunks]
 
-            embedding_ids = vector_store.add_documents(texts, metadatas, ids)
+            ids = [f"{document_id}_{chunk.chunk_index}" for chunk in chunks]
 
+            # Store in vector DB
+            embedding_ids = vector_store.add_documents(
+                documents=texts,
+                metadata=metadatas,
+                ids=ids
+            )
+
+            # Save embedding IDs to DB
             for i, chunk in enumerate(chunks):
                 chunk.embedding_id = embedding_ids[i]
 
             db.commit()
+
+            print("Document ingested successfully:", document_id)
+            print("Total vectors in DB:", vector_store.count())
+
             return True
 
         except Exception as e:
@@ -66,33 +77,30 @@ class RAGService:
     ) -> List[Dict[str, Any]]:
 
         try:
-            print(f"RAG Query: {query}")  # Debug log
-            print(f"Document ID filter: {document_id}")  # Debug log
-            
-            results = vector_store.search_documents(query, n_results=n_results)
-            print(f"Vector store results: {results}")  # Debug log
-            
+            print("========== RAG RETRIEVAL ==========")
+            print("Query:", query)
+            print("Document ID:", document_id)
+
+            results = vector_store.search_documents(
+                query=query,
+                n_results=n_results,
+                where={"document_id": document_id} if document_id else None
+            )
+
+            print("Vector search results:", results)
+
             if not results or not results.get("documents"):
-                print("No documents found in vector store")  # Debug log
                 return []
 
             docs = results["documents"][0]
             metas = results.get("metadatas", [[]])[0]
             dists = results.get("distances", [[]])[0]
 
-            print(f"Found {len(docs)} documents")  # Debug log
-
             retrieved = []
 
             for i, doc in enumerate(docs):
                 meta = metas[i] if i < len(metas) else {}
                 dist = dists[i] if i < len(dists) else 1.0
-
-                print(f"Document {i}: {meta.get('document_id')} vs filter {document_id}")  # Debug log
-
-                if document_id and meta.get("document_id") != document_id:
-                    print(f"Skipping document {i} - document_id mismatch")  # Debug log
-                    continue
 
                 retrieved.append(
                     {
@@ -104,15 +112,17 @@ class RAGService:
                     }
                 )
 
-            print(f"Retrieved {len(retrieved)} chunks after filtering")  # Debug log
+            print("Retrieved chunks:", len(retrieved))
+            print("===================================")
+
             return retrieved
 
         except Exception as e:
-            print(f"Error retrieving chunks: {e}")  # Debug log
+            print("Error retrieving chunks:", e)
             raise Exception(f"Error retrieving chunks: {str(e)}")
 
     # -------------------------
-    # GENERATE RESPONSE (Q&A)
+    # GENERATE RESPONSE
     # -------------------------
     async def generate_response(
         self,
@@ -141,7 +151,7 @@ Answer clearly and accurately using only the provided context.
             raise Exception(f"Error generating response: {str(e)}")
 
     # -------------------------
-    # ANSWER QUESTION (RAG)
+    # ANSWER QUESTION
     # -------------------------
     async def answer_question(
         self,
@@ -182,78 +192,6 @@ Answer clearly and accurately using only the provided context.
         except Exception as e:
             raise Exception(f"Error answering question: {str(e)}")
 
-    # -------------------------
-# 🌍 DOCUMENT + WEB RAG SUMMARY
-# -------------------------
-async def summarize_document(
-    self,
-    db: Session,
-    document_id: int,
-    topic: Optional[str] = None,
-) -> str:
 
-    document = db.query(Document).filter(Document.id == document_id).first()
-    if not document:
-        raise Exception("Document not found")
-
-    chunks = (
-        db.query(DocumentChunk)
-        .filter(DocumentChunk.document_id == document_id)
-        .order_by(DocumentChunk.chunk_index)
-        .all()
-    )
-
-    if not chunks:
-        raise Exception("No document content found")
-
-    # -------------------------
-    # DOCUMENT CONTEXT
-    # -------------------------
-    doc_content = "\n\n".join(chunk.content for chunk in chunks)
-
-    # -------------------------
-    # 🌐 WEB CONTEXT (TAVILY)
-    # -------------------------
-    web_context = ""
-    if settings.enable_web_rag and topic:
-        print("🌐 WEB RAG ENABLED — CALLING TAVILY")
-        web_results = await web_search_service.search(topic)
-
-        if web_results:
-            web_context = "\n".join(
-                f"- {item['content']}"
-                for item in web_results[:5]
-            )
-
-    # -------------------------
-    # COMBINED PROMPT
-    # -------------------------
-    final_prompt = f"""
-You are an academic AI Teaching Assistant.
-
-PRIMARY SOURCE (DOCUMENT):
-{doc_content}
-
-SECONDARY SOURCE (WEB — use only if helpful):
-{web_context}
-
-TASK:
-Generate a structured academic summary.
-
-RULES:
-- Document content is the MAIN source
-- Web content is ONLY for enrichment or missing explanations
-- Clearly explain concepts
-- You MAY add examples if not present in document
-- Do NOT invent facts
-"""
-
-    return await llm_service.generate_text(
-        final_prompt,
-        temperature=0.4,
-    )
-
-
-
-# 🌍 Global instance
+# Global instance
 rag_service = RAGService()

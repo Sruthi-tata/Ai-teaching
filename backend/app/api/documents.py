@@ -101,32 +101,46 @@ async def list_documents(
     skip: int = 0,
     limit: int = 50,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db)
 ):
-    documents = (
-        db.query(Document)
-        .filter(Document.user_id == current_user.id)
-        .offset(skip)
-        .limit(limit)
-        .all()
-    )
-
-    # 🔴 CRITICAL FIX: manual serialization
-    result = []
-    for doc in documents:
-        result.append(
-            {
-                "id": doc.id,
-                "user_id": doc.user_id,
-                "filename": doc.filename,
-                "file_type": doc.file_type,
-                "file_size": doc.file_size,
-                "upload_date": doc.upload_date,
-                "metadata": doc.metadata if isinstance(doc.metadata, dict) else {},
-            }
+    """
+    List all documents for the current user.
+    """
+    try:
+        documents = (
+            db.query(Document)
+            .filter(Document.user_id == current_user.id)
+            .offset(skip)
+            .limit(limit)
+            .all()
         )
-
-    return result
+        
+        # CRITICAL FIX: manual serialization to handle 422 errors
+        result = []
+        for doc in documents:
+            try:
+                result.append({
+                    "id": doc.id,
+                    "user_id": doc.user_id,
+                    "filename": doc.filename,
+                    "file_type": doc.file_type,
+                    "file_size": doc.file_size,
+                    "upload_date": doc.upload_date,
+                    "metadata": doc.metadata if isinstance(doc.metadata, dict) else {},
+                })
+            except Exception as e:
+                print(f" Error serializing document {doc.id}: {e}")
+                continue  # Skip problematic document but continue processing others
+        
+        return result
+        
+    except HTTPException as e:
+        raise e
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error retrieving documents: {str(e)}"
+        )
 
 
 # =========================

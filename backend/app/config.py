@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     # ======================
     secret_key: str
     algorithm: str = "HS256"
-    access_token_expire_minutes: int = 30
+    access_token_expire_minutes: int = 480
 
     # ======================
     # LLM Configuration (Groq)
@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     # Web RAG (Tavily)
     # ======================
     tavily_api_key: Optional[str] = None
-    enable_web_rag: bool = False
+    enable_web_rag: bool = True
 
     # ======================
     # Vector DB (Chroma)

@@ -4,7 +4,17 @@ import authService from '../services/authService';
 
 interface AuthContextType extends AuthState {
   login: (email: string, password: string) => Promise<void>;
-  register: (userData: { email: string; password: string; name: string; department?: string }) => Promise<void>;
+  register: (userData: {
+    email: string;
+    password: string;
+    name: string;
+    department?: string;
+    role: 'teacher' | 'student';
+    branch?: string;
+    year?: number;
+    section?: string;
+    roll_number?: string;
+  }) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -113,6 +123,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     password: string;
     name: string;
     department?: string;
+    role: 'teacher' | 'student';
+    branch?: string;
+    year?: number;
+    section?: string;
+    roll_number?: string;
   }) => {
     try {
       dispatch({ type: 'AUTH_START' });

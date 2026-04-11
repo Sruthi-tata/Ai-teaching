@@ -39,6 +39,11 @@ const Navbar: React.FC<NavbarProps> = ({ toggleSidebar }) => {
               <span className="text-sm font-medium text-gray-700">
                 {user?.name}
               </span>
+              {user?.role && (
+                <span className="text-xs text-blue-600 uppercase">
+                  {user.role}
+                </span>
+              )}
               {user?.department && (
                 <span className="text-xs text-gray-500">
                   ({user.department})

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Document, AssignmentGeneratorRequest } from '../../types/document';
+import { Document } from '../../types/document';
 import documentService from '../../services/documentService';
 import FileUpload from '../common/FileUpload';
 import LoadingSpinner from '../common/LoadingSpinner';
@@ -8,24 +8,36 @@ import ErrorMessage from '../common/ErrorMessage';
 interface AssignmentQuestion {
   id: number;
   type: string;
-  difficulty: string;
+  difficulty?: string;
   marks: number;
-  topic: string;
+  topic?: string;
   question: string;
   options?: string[];
-  correct_answer: string;
-  explanation: string;
-  marking_scheme: string;
+  correct_answer?: string | boolean;
+  explanation?: string;
+  sample_answer?: string;
+  word_limit?: string;
+  guidelines?: string[];
 }
 
 interface Assignment {
-  assignment_title: string;
+  title: string;
+  description: string;
   total_marks: number;
-  difficulty_level: string;
-  time_estimate_minutes: string;
-  questions: AssignmentQuestion[];
-  answer_key: string;
-  marking_guide: string;
+  difficulty: string;
+  duration_hours: number;
+  questions: {
+    multiple_choice?: AssignmentQuestion[];
+    short_answer?: AssignmentQuestion[];
+    essay?: AssignmentQuestion[];
+    true_false?: AssignmentQuestion[];
+  };
+  instructions: string;
+  evaluation_criteria: string[];
+  sources_used: {
+    document: boolean;
+    web: boolean;
+  };
 }
 
 const AssignmentGenerator: React.FC = () => {
@@ -36,6 +48,36 @@ const AssignmentGenerator: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [assignment, setAssignment] = useState<Assignment | null>(null);
+  const [showAnswers, setShowAnswers] = useState<{[key: number]: boolean}>({});
+  const [examTitle, setExamTitle] = useState('');
+  const [examStartTime, setExamStartTime] = useState('');
+  const [examDurationMinutes, setExamDurationMinutes] = useState(60);
+  const [targetBranch, setTargetBranch] = useState('');
+  const [targetYear, setTargetYear] = useState('');
+  const [targetSection, setTargetSection] = useState('');
+  const [publishMessage, setPublishMessage] = useState<string | null>(null);
+  const [publishedExams, setPublishedExams] = useState<any[]>([]);
+  const [selectedExamId, setSelectedExamId] = useState<number | null>(null);
+  const [examAttempts, setExamAttempts] = useState<any[]>([]);
+  const [selectedAttempt, setSelectedAttempt] = useState<any | null>(null);
+  const [gradingMarks, setGradingMarks] = useState<Record<string, string>>({});
+  const [gradingFeedback, setGradingFeedback] = useState<Record<string, string>>({});
+
+  const formatIST = (iso: string | Date) => {
+    try {
+      const d = new Date(iso);
+      return new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(d);
+    } catch {
+      return String(iso);
+    }
+  };
 
   // Form states
   const [numberOfQuestions, setNumberOfQuestions] = useState(10);
@@ -44,8 +86,16 @@ const AssignmentGenerator: React.FC = () => {
   const [questionTypes, setQuestionTypes] = useState(['multiple_choice', 'short_answer']);
   const [topics, setTopics] = useState<string[]>(['']);
 
+  const toggleAnswer = (questionId: number) => {
+    setShowAnswers(prev => ({
+      ...prev,
+      [questionId]: !prev[questionId]
+    }));
+  };
+
   React.useEffect(() => {
     loadDocuments();
+    loadPublishedExams();
   }, []);
 
   const loadDocuments = async () => {
@@ -54,6 +104,100 @@ const AssignmentGenerator: React.FC = () => {
       setDocuments(docs);
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to load documents');
+    }
+  };
+
+  const loadPublishedExams = async () => {
+    try {
+      const response = await documentService.listPublishedExams();
+      if (response.success) {
+        setPublishedExams(response.data?.exams || []);
+      }
+    } catch (err) {
+      // Keep page usable even if this call fails.
+    }
+  };
+
+  const loadExamAttempts = async (examId: number) => {
+    try {
+      setError(null);
+      setSelectedExamId(examId);
+      const response = await documentService.listTeacherExamAttempts(examId);
+      if (response.success) {
+        setExamAttempts((response.data?.attempts || []) as any[]);
+      } else {
+        setError(response.error || 'Failed to load submissions');
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to load submissions');
+    }
+  };
+
+  const loadAttemptDetail = async (attemptId: number) => {
+    try {
+      setError(null);
+      const response = await documentService.getTeacherAttempt(attemptId);
+      if (response.success) {
+        setSelectedAttempt(response.data);
+      } else {
+        setError(response.error || 'Failed to load attempt');
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to load attempt');
+    }
+  };
+
+  const gradeQuestion = async (questionId: string) => {
+    if (!selectedAttempt) return;
+    const raw = gradingMarks[questionId];
+    if (raw === undefined || raw === '') {
+      setError('Enter marks before grading');
+      return;
+    }
+    const marks = Number(raw);
+    if (Number.isNaN(marks)) {
+      setError('Invalid marks value');
+      return;
+    }
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await documentService.gradeTeacherAttemptAnswer(
+        selectedAttempt.attempt_id,
+        questionId,
+        marks,
+        gradingFeedback[questionId]
+      );
+      if (!response.success) {
+        setError(response.error || 'Failed to save grade');
+        return;
+      }
+      await loadAttemptDetail(selectedAttempt.attempt_id);
+      if (selectedExamId) await loadExamAttempts(selectedExamId);
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to save grade');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const publishResult = async () => {
+    if (!selectedAttempt) return;
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await documentService.publishAttemptResult(selectedAttempt.attempt_id);
+      if (!response.success) {
+        setError(response.error || 'Failed to publish result');
+        return;
+      }
+      await loadAttemptDetail(selectedAttempt.attempt_id);
+      if (selectedExamId) await loadExamAttempts(selectedExamId);
+      setPublishMessage('Result published for student.');
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to publish result');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -118,9 +262,8 @@ const AssignmentGenerator: React.FC = () => {
       setError(null);
       setAssignment(null);
 
-      const request: AssignmentGeneratorRequest = {
+      const request = {
         document_id: selectedDocument.id,
-        parameters: {},
         number_of_questions: numberOfQuestions,
         total_marks: totalMarks,
         difficulty_level: difficultyLevel,
@@ -132,11 +275,56 @@ const AssignmentGenerator: React.FC = () => {
       
       if (response.success && response.data?.assignment) {
         setAssignment(response.data.assignment);
+        setExamTitle(response.data.assignment.title || `Exam - ${selectedDocument?.filename || 'Generated Assignment'}`);
       } else {
         setError(response.error || 'Failed to generate assignment');
       }
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to generate assignment');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePublishExam = async () => {
+    if (!assignment) {
+      setError('Generate assignment first');
+      return;
+    }
+    if (!examTitle.trim()) {
+      setError('Exam title is required');
+      return;
+    }
+    if (!examStartTime) {
+      setError('Exam start time is required');
+      return;
+    }
+    if (examDurationMinutes <= 0) {
+      setError('Duration must be greater than zero');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError(null);
+      setPublishMessage(null);
+      const response = await documentService.publishExam({
+        title: examTitle.trim(),
+        assignment,
+        start_time: new Date(examStartTime).toISOString(),
+        duration_minutes: examDurationMinutes,
+        target_branch: targetBranch || null,
+        target_year: targetYear ? parseInt(targetYear, 10) : null,
+        target_section: targetSection || null,
+      });
+      if (response.success) {
+        setPublishMessage(`Exam published successfully (ID: ${response.data?.exam_id})`);
+        loadPublishedExams();
+      } else {
+        setError(response.error || 'Failed to publish exam');
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to publish exam');
     } finally {
       setLoading(false);
     }
@@ -183,6 +371,9 @@ const AssignmentGenerator: React.FC = () => {
       case 'advanced': return 'bg-red-100 text-red-800';
       default: return 'bg-gray-100 text-gray-800';
     }
+  };
+  const isMcqOnlySelected = () => {
+    return questionTypes.length === 1 && questionTypes[0] === 'multiple_choice';
   };
 
   return (
@@ -378,6 +569,93 @@ const AssignmentGenerator: React.FC = () => {
               'Generate Assignment'
             )}
           </button>
+
+          {assignment && isMcqOnlySelected() && (
+            <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+              <h2 className="text-lg font-medium text-gray-900 mb-4">Publish MCQ Exam</h2>
+              <p className="text-sm text-gray-600 mb-4">Only MCQ exams can be published for automatic evaluation</p>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Exam Title</label>
+                  <input
+                    type="text"
+                    value={examTitle}
+                    onChange={(e) => setExamTitle(e.target.value)}
+                    className="input-field"
+                    placeholder="Midterm - Unit 1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Start Time</label>
+                  <input
+                    type="datetime-local"
+                    value={examStartTime}
+                    onChange={(e) => setExamStartTime(e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={examDurationMinutes}
+                    onChange={(e) => setExamDurationMinutes(parseInt(e.target.value, 10) || 60)}
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Target Branch (optional)</label>
+                  <select
+                    value={targetBranch}
+                    onChange={(e) => setTargetBranch(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="">All branches</option>
+                    {['CSC', 'CSM', 'ECE', 'EEE', 'IT', 'Civil', 'Mechanical'].map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Target Year (optional)</label>
+                  <select
+                    value={targetYear}
+                    onChange={(e) => setTargetYear(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="">All years</option>
+                    {[1, 2, 3, 4].map((y) => (
+                      <option key={y} value={y}>
+                        Year {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Target Section (optional)</label>
+                  <select
+                    value={targetSection}
+                    onChange={(e) => setTargetSection(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="">All sections</option>
+                    {['A', 'B', 'C', 'D'].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button onClick={handlePublishExam} className="btn btn-primary w-full" disabled={loading}>
+                  Publish Exam
+                </button>
+                {publishMessage && <p className="text-sm text-green-700">{publishMessage}</p>}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right Column - Results */}
@@ -393,100 +671,352 @@ const AssignmentGenerator: React.FC = () => {
           ) : assignment ? (
             <div className="flex-1 overflow-y-auto">
               <div className="space-y-6">
-                {/* Assignment Header */}
-                <div className="border-l-4 border-blue-500 pl-4">
-                  <h3 className="text-xl font-bold text-gray-900 mb-2">{assignment.assignment_title}</h3>
-                  <div className="flex flex-wrap gap-2 mb-2">
-                    <span className="px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
-                      {assignment.total_marks} Marks
-                    </span>
-                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${getDifficultyColor(assignment.difficulty_level)}`}>
-                      {assignment.difficulty_level}
-                    </span>
-                    <span className="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-800">
-                      {assignment.time_estimate_minutes} minutes
-                    </span>
-                  </div>
-                  <p className="text-gray-600">{assignment.questions.length} questions</p>
-                </div>
-
-                {/* Questions */}
-                <div>
-                  <h4 className="text-lg font-semibold text-gray-800 mb-3">Questions</h4>
-                  <div className="space-y-4">
-                    {assignment.questions.map((question, index) => (
-                      <div key={question.id} className="border border-gray-200 rounded-lg p-4">
-                        <div className="flex items-start justify-between mb-2">
-                          <div className="flex items-center space-x-2">
-                            <span className="font-medium text-gray-900">Q{index + 1}</span>
-                            <span className={`px-2 py-1 rounded text-xs font-medium ${getDifficultyColor(question.difficulty)}`}>
-                              {question.difficulty}
+                {publishedExams.length > 0 && (
+                  <div className="border border-gray-200 rounded-lg p-4">
+                    <h4 className="text-md font-semibold text-gray-800 mb-2">Recently Published Exams</h4>
+                    <div className="space-y-2">
+                      {publishedExams.slice(0, 4).map((exam) => (
+                        <div key={exam.id} className="text-sm text-gray-700 flex justify-between">
+                          <div className="flex flex-col">
+                            <span>
+                              {exam.title}
+                              {(exam.target_branch || exam.target_year || exam.target_section) && (
+                                <span className="ml-2 text-xs text-gray-500">
+                                  ({exam.target_branch || 'All'} / Y{exam.target_year || 'All'} / {exam.target_section || 'All'})
+                                </span>
+                              )}
                             </span>
-                            <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800">
-                              {question.marks} marks
-                            </span>
+                            <button
+                              className="text-xs text-blue-600 text-left mt-1"
+                              onClick={() => loadExamAttempts(exam.id)}
+                            >
+                              View Submissions
+                            </button>
                           </div>
-                          <span className="text-sm text-gray-500">
-                            {getQuestionTypeIcon(question.type)} {question.type.replace('_', ' ')}
-                          </span>
-                        </div>
-                        
-                        <div className="mb-2">
-                          <p className="text-gray-800 font-medium">{question.question}</p>
-                          {question.options && (
-                            <div className="mt-2 space-y-1">
-                              {question.options.map((option, optIndex) => (
-                                <div key={optIndex} className="text-sm text-gray-600 ml-4">
-                                  {String.fromCharCode(65 + optIndex)}) {option}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="text-sm text-gray-600 border-t pt-2">
-                          <p><strong>Topic:</strong> {question.topic}</p>
-                          <p><strong>Marking Scheme:</strong> {question.marking_scheme}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Answer Key */}
-                <div>
-                  <h4 className="text-lg font-semibold text-gray-800 mb-3">Answer Key</h4>
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                    <div className="space-y-3">
-                      {assignment.questions.map((question, index) => (
-                        <div key={question.id} className="border-b border-gray-200 pb-2 last:border-b-0">
-                          <p className="font-medium text-gray-900">Q{index + 1}: {question.correct_answer}</p>
-                          {question.explanation && (
-                            <p className="text-sm text-gray-600 mt-1">{question.explanation}</p>
-                          )}
+                          <span>{formatIST(exam.start_time)}</span>
                         </div>
                       ))}
                     </div>
                   </div>
-                </div>
-
-                {/* Marking Guide */}
-                {assignment.marking_guide && (
-                  <div>
-                    <h4 className="text-lg font-semibold text-gray-800 mb-3">Marking Guide</h4>
-                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                      <p className="text-gray-700">{assignment.marking_guide}</p>
-                    </div>
+                )}
+                {selectedExamId && (
+                  <div className="border border-gray-200 rounded-lg p-4">
+                    <h4 className="text-md font-semibold text-gray-800 mb-2">Submissions</h4>
+                    {examAttempts.length === 0 ? (
+                      <p className="text-sm text-gray-500">No submissions yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {examAttempts.map((attempt) => (
+                          <div key={attempt.attempt_id} className="flex items-center justify-between text-sm">
+                            <span>
+                              {attempt.student_name} ({attempt.student_roll_number || attempt.student_email || '-'}) - {attempt.total_score}/{attempt.max_score}
+                            </span>
+                            <button
+                              className="text-blue-600"
+                              onClick={() => loadAttemptDetail(attempt.attempt_id)}
+                            >
+                              Grade
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
+                {selectedAttempt && (
+                  <div className="border border-gray-200 rounded-lg p-4">
+                    <h4 className="text-md font-semibold text-gray-800 mb-2">
+                      Grade Attempt #{selectedAttempt.attempt_id} - {selectedAttempt.student?.name || 'Student'}
+                    </h4>
+                    <p className="text-sm text-gray-600 mb-3">
+                      Score: {selectedAttempt.total_score}/{selectedAttempt.max_score} | Status: {selectedAttempt.grading_status}
+                    </p>
+                    <div className="space-y-3">
+                      {Object.entries(selectedAttempt.assignment?.questions || {}).flatMap(([qType, qList]: any[]) => {
+                        if (!Array.isArray(qList)) return [];
+                        return qList.map((q: any, index: number) => {
+                          const questionType = String(qType || '').toLowerCase();
+                          if (questionType === 'multiple_choice' || questionType === 'true_false') return null;
+
+                          const rawId = q.id ?? 'None';
+                          const questionKey = `${questionType}:${rawId}`;
+                          const scoreEntry = selectedAttempt.evaluation?.question_scores?.[questionKey];
+
+                          const itemIndex = index + 1; // display index only (not used for scoring)
+
+                          return (
+                            <div key={questionKey} className="border border-gray-100 rounded p-3">
+                              <p className="text-sm font-medium text-gray-800">
+                                Q{itemIndex}. {q.question}
+                              </p>
+                              <p className="text-xs text-gray-500 mt-1">
+                                Student answer: {String(selectedAttempt.answers?.[questionKey] || 'No answer')}
+                              </p>
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min={0}
+                                  max={q.marks || 0}
+                                  className="input-field"
+                                  placeholder={`Marks / ${q.marks || 0}`}
+                                  value={gradingMarks[questionKey] ?? ''}
+                                  onChange={(e) => setGradingMarks((prev) => ({ ...prev, [questionKey]: e.target.value }))}
+                                />
+                                <input
+                                  type="text"
+                                  className="input-field"
+                                  placeholder="Feedback (optional)"
+                                  value={gradingFeedback[questionKey] ?? ''}
+                                  onChange={(e) => setGradingFeedback((prev) => ({ ...prev, [questionKey]: e.target.value }))}
+                                />
+                                <button className="btn btn-secondary" onClick={() => gradeQuestion(questionKey)}>
+                                  Save Grade
+                                </button>
+                              </div>
+                              {scoreEntry && (
+                                <p className="text-xs text-green-700 mt-2">
+                                  Saved: {scoreEntry.awarded_marks}/{scoreEntry.max_marks}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        });
+                      })}
+                    </div>
+                    <button className="btn btn-primary w-full mt-3" onClick={publishResult}>
+                      Publish Result to Student
+                    </button>
+                  </div>
+                )}
+
+                {/* Assignment Header */}
+                <div className="border-l-4 border-blue-500 pl-4">
+                  <h3 className="text-xl font-bold text-gray-900 mb-2">{assignment.title}</h3>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    <span className="px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
+                      {assignment.total_marks} Marks
+                    </span>
+                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${getDifficultyColor(assignment.difficulty)}`}>
+                      {assignment.difficulty}
+                    </span>
+                    <span className="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-800">
+                      {assignment.duration_hours} hours
+                    </span>
+                  </div>
+                  <p className="text-gray-600">{Object.values(assignment.questions).flat().length} questions</p>
+                </div>
+
+                {/* Questions - Grouped by Type */}
+                <div>
+                  <h4 className="text-lg font-semibold text-gray-800 mb-3">Questions</h4>
+                  <div className="space-y-6">
+                    {/* Multiple Choice Questions */}
+                    {assignment.questions.multiple_choice && assignment.questions.multiple_choice.length > 0 && (
+                      <div>
+                        <h5 className="text-md font-medium text-gray-700 mb-3">Multiple Choice Questions</h5>
+                        <div className="space-y-4">
+                          {assignment.questions.multiple_choice.map((question, index) => (
+                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                              <div className="flex items-start justify-between mb-2">
+                                <div className="flex items-center space-x-2">
+                                  <span className="font-medium text-gray-900">MC{index + 1}</span>
+                                  <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                                    {question.marks} marks
+                                  </span>
+                                </div>
+                                <button
+                                  onClick={() => toggleAnswer(question.id)}
+                                  className="text-sm text-blue-600 hover:text-blue-800"
+                                >
+                                  {showAnswers[question.id] ? 'Hide Answer' : 'Show Answer'}
+                                </button>
+                              </div>
+                              <p className="text-gray-800 mb-3">{question.question}</p>
+                              {question.options && (
+                                <div className="space-y-2 mb-3">
+                                  {question.options.map((option, optIndex) => (
+                                    <label key={optIndex} className="flex items-center space-x-2">
+                                      <input type="radio" name={`mc-${question.id}`} className="text-blue-600" />
+                                      <span className="text-gray-700">{option}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              )}
+                              {showAnswers[question.id] && question.correct_answer && (
+                                <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded">
+                                  <p className="text-sm font-medium text-green-800">Correct Answer: {question.correct_answer}</p>
+                                  {question.explanation && (
+                                    <p className="text-sm text-green-700 mt-1">{question.explanation}</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Short Answer Questions */}
+                    {assignment.questions.short_answer && assignment.questions.short_answer.length > 0 && (
+                      <div>
+                        <h5 className="text-md font-medium text-gray-700 mb-3">Short Answer Questions</h5>
+                        <div className="space-y-4">
+                          {assignment.questions.short_answer.map((question, index) => (
+                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                              <div className="flex items-start justify-between mb-2">
+                                <div className="flex items-center space-x-2">
+                                  <span className="font-medium text-gray-900">SA{index + 1}</span>
+                                  <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                                    {question.marks} marks
+                                  </span>
+                                  {question.word_limit && (
+                                    <span className="px-2 py-1 rounded text-xs font-medium bg-gray-100 text-gray-800">
+                                      {question.word_limit}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  onClick={() => toggleAnswer(question.id)}
+                                  className="text-sm text-blue-600 hover:text-blue-800"
+                                >
+                                  {showAnswers[question.id] ? 'Hide Answer' : 'Show Answer'}
+                                </button>
+                              </div>
+                              <p className="text-gray-800 mb-3">{question.question}</p>
+                              <textarea
+                                className="w-full p-2 border border-gray-300 rounded"
+                                rows={3}
+                                placeholder="Your answer here..."
+                              />
+                              {showAnswers[question.id] && question.sample_answer && (
+                                <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded">
+                                  <p className="text-sm font-medium text-green-800">Sample Answer:</p>
+                                  <p className="text-sm text-green-700">{question.sample_answer}</p>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Essay Questions */}
+                    {assignment.questions.essay && assignment.questions.essay.length > 0 && (
+                      <div>
+                        <h5 className="text-md font-medium text-gray-700 mb-3">Essay Questions</h5>
+                        <div className="space-y-4">
+                          {assignment.questions.essay.map((question, index) => (
+                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                              <div className="flex items-start justify-between mb-2">
+                                <div className="flex items-center space-x-2">
+                                  <span className="font-medium text-gray-900">Essay{index + 1}</span>
+                                  <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                                    {question.marks} marks
+                                  </span>
+                                  {question.word_limit && (
+                                    <span className="px-2 py-1 rounded text-xs font-medium bg-gray-100 text-gray-800">
+                                      {question.word_limit}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  onClick={() => toggleAnswer(question.id)}
+                                  className="text-sm text-blue-600 hover:text-blue-800"
+                                >
+                                  {showAnswers[question.id] ? 'Hide Guidelines' : 'Show Guidelines'}
+                                </button>
+                              </div>
+                              <p className="text-gray-800 mb-3">{question.question}</p>
+                              <textarea
+                                className="w-full p-2 border border-gray-300 rounded"
+                                rows={6}
+                                placeholder="Your essay here..."
+                              />
+                              {showAnswers[question.id] && question.guidelines && (
+                                <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded">
+                                  <p className="text-sm font-medium text-blue-800">Guidelines:</p>
+                                  <ul className="text-sm text-blue-700 list-disc list-inside">
+                                    {question.guidelines.map((guideline, idx) => (
+                                      <li key={idx}>{guideline}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* True/False Questions */}
+                    {assignment.questions.true_false && assignment.questions.true_false.length > 0 && (
+                      <div>
+                        <h5 className="text-md font-medium text-gray-700 mb-3">True/False Questions</h5>
+                        <div className="space-y-4">
+                          {assignment.questions.true_false.map((question, index) => (
+                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                              <div className="flex items-start justify-between mb-2">
+                                <div className="flex items-center space-x-2">
+                                  <span className="font-medium text-gray-900">TF{index + 1}</span>
+                                  <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                                    {question.marks} marks
+                                  </span>
+                                </div>
+                                <button
+                                  onClick={() => toggleAnswer(question.id)}
+                                  className="text-sm text-blue-600 hover:text-blue-800"
+                                >
+                                  {showAnswers[question.id] ? 'Hide Answer' : 'Show Answer'}
+                                </button>
+                              </div>
+                              <p className="text-gray-800 mb-3">{question.question}</p>
+                              <div className="flex space-x-4 mb-3">
+                                <label className="flex items-center space-x-2">
+                                  <input type="radio" name={`tf-${question.id}`} className="text-blue-600" />
+                                  <span className="text-gray-700">True</span>
+                                </label>
+                                <label className="flex items-center space-x-2">
+                                  <input type="radio" name={`tf-${question.id}`} className="text-blue-600" />
+                                  <span className="text-gray-700">False</span>
+                                </label>
+                              </div>
+                              {showAnswers[question.id] && question.correct_answer !== undefined && (
+                                <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded">
+                                  <p className="text-sm font-medium text-green-800">Correct Answer: {question.correct_answer ? 'True' : 'False'}</p>
+                                  {question.explanation && (
+                                    <p className="text-sm text-green-700 mt-1">{question.explanation}</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+              
+              {/* Instructions and Evaluation Criteria */}
+              <div className="border-l-4 border-gray-500 pl-4">
+                <h5 className="text-lg font-semibold text-gray-800 mb-2">Instructions</h5>
+                <p className="text-gray-600 mb-4">{assignment.instructions}</p>
+                
+                <h5 className="text-lg font-semibold text-gray-800 mb-2">Evaluation Criteria</h5>
+                <ul className="list-disc list-inside text-gray-600">
+                  {assignment.evaluation_criteria.map((criterion, index) => (
+                    <li key={index}>{criterion}</li>
+                  ))}
+                </ul>
               </div>
             </div>
           ) : (
-            <div className="text-center py-12 text-gray-500">
-              <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-              <p className="mt-2">Select a document and configure parameters to generate an assignment.</p>
+            <div className="flex items-center justify-center flex-1">
+              <div className="text-center">
+                <p className="text-gray-500 mb-4">No assignment generated yet</p>
+                <p className="text-sm text-gray-400">Fill in the form and click "Generate Assignment" to get started</p>
+              </div>
             </div>
           )}
         </div>

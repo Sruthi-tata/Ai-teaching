@@ -30,7 +30,12 @@ async def register(user: UserCreate, db: Session = Depends(get_db)):
         email=user.email,
         password_hash=hashed_password,
         name=user.name,
-        department=user.department
+        department=user.department,
+        branch=user.branch,
+        year=user.year,
+        section=user.section,
+        roll_number=user.roll_number,
+        role=user.role
     )
     
     db.add(db_user)

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from ...database import get_db
-from ...models import User, Document, DocumentChunk
+from ...models import User, Document
 from ...schemas import FlashcardsRequest, FeatureResponse
 from ...core.dependencies import get_current_active_user
 from ...services import rag_service, llm_service, web_search_service
@@ -10,19 +10,13 @@ from ...services import rag_service, llm_service, web_search_service
 router = APIRouter()
 
 
-@router.post("", response_model=FeatureResponse)
+@router.post("/generate", response_model=FeatureResponse)
 async def generate_flashcards(
     request: FlashcardsRequest,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    """
-    Generate flashcards using:
-    - Document content (primary)
-    - Tavily Web Search (secondary fallback / enrichment)
-    """
     try:
-        # 1️⃣ Verify document ownership
         document = db.query(Document).filter(
             Document.id == request.document_id,
             Document.user_id == current_user.id
@@ -34,20 +28,24 @@ async def generate_flashcards(
                 error="Document not found or access denied"
             )
 
-       # ✅ STEP 1: Retrieve ONLY relevant chunks using RAG
+        # Retrieve chunks
         relevant_chunks = await rag_service.retrieve_relevant_chunks(
             query=request.topic,
             document_id=request.document_id,
-            n_results=5  # VERY IMPORTANT
+            n_results=5
         )
 
-        # ✅ STEP 2: Combine only relevant content
+        if not relevant_chunks:
+            return FeatureResponse(
+                success=False,
+                error="No relevant content found for this topic"
+            )
+
         document_content = "\n\n".join(
             chunk["content"] for chunk in relevant_chunks
         )
 
-
-        # 3️⃣ Always try Web RAG (Tavily)
+        # Web search
         web_content = ""
         try:
             web_content = await web_search_service.search_academic_content(
@@ -57,7 +55,7 @@ async def generate_flashcards(
         except Exception as e:
             print("Web search failed:", e)
 
-        # 4️⃣ Generate flashcards (DOC + WEB)
+        # Generate flashcards
         flashcards = await llm_service.generate_flashcards(
             document_content=document_content,
             web_content=web_content,
@@ -73,15 +71,15 @@ async def generate_flashcards(
                 "number_generated": len(flashcards),
                 "topic": request.topic,
                 "difficulty": request.difficulty,
-                "sources_used": {
-                    "document": bool(document_content),
-                    "web_search": bool(web_content)
-                }
             }
         )
 
     except Exception as e:
+        import traceback
+        print("FLASHCARD ERROR:", e)
+        traceback.print_exc()
+
         return FeatureResponse(
             success=False,
-            error=f"Error generating flashcards: {str(e)}"
+            error=str(e)
         )

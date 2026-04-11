@@ -1,31 +1,9 @@
 import React, { useState } from 'react';
-import { Document, DocumentComparisonRequest } from '../../types/document';
+import { Document, DocumentComparisonRequest, DocumentComparison as DocumentComparisonType } from '../../types/document';
 import documentService from '../../services/documentService';
-import FileUpload from '../common/FileUpload';
 import LoadingSpinner from '../common/LoadingSpinner';
 import ErrorMessage from '../common/ErrorMessage';
-
-interface DocumentComparison {
-  comparison_summary: string;
-  similarity_score: string;
-  shared_topics: Array<{
-    topic: string;
-    doc_a_coverage: string;
-    doc_b_coverage: string;
-    similarity: string;
-  }>;
-  unique_to_doc_a: Array<{
-    topic: string;
-    content: string;
-    recommendation: string;
-  }>;
-  unique_to_doc_b: Array<{
-    topic: string;
-    content: string;
-    recommendation: string;
-  }>;
-  recommendations: string[];
-}
+import FileUpload from '../common/FileUpload';
 
 const DocumentComparison: React.FC = () => {
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -36,7 +14,7 @@ const DocumentComparison: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [comparison, setComparison] = useState<DocumentComparison | null>(null);
+  const [comparison, setComparison] = useState<DocumentComparisonType | null>(null);
   const [focusAreas, setFocusAreas] = useState<string[]>([]);
 
   React.useEffect(() => {
@@ -120,31 +98,37 @@ const DocumentComparison: React.FC = () => {
       setLoading(true);
       setError(null);
       setComparison(null);
-
+      
       const request: DocumentComparisonRequest = {
         document_a_id: documentA.id,
         document_b_id: documentB.id,
-        document_id: documentA.id, // Add this property
-        parameters: {},
         focus_areas: focusAreas.length > 0 ? focusAreas : undefined
       };
 
+      console.log('Sending comparison request:', request);
       const response = await documentService.compareDocuments(request);
       
       if (response.success && response.data?.comparison) {
+        console.log('Comparison successful:', response.data.comparison);
         setComparison(response.data.comparison);
       } else {
+        console.error('Comparison failed:', response.error);
         setError(response.error || 'Failed to compare documents');
       }
     } catch (err: any) {
+      console.error('Error during comparison:', err);
       setError(err.response?.data?.detail || 'Failed to compare documents');
     } finally {
       setLoading(false);
     }
   };
 
-  const getSimilarityColor = (score: string) => {
+  const getSimilarityColor = (score: string | undefined) => {
+    if (!score) return 'bg-gray-100 text-gray-800';
+    
     const numScore = parseInt(score.replace('%', ''));
+    if (isNaN(numScore)) return 'bg-gray-100 text-gray-800';
+    
     if (numScore >= 80) return 'bg-green-100 text-green-800';
     if (numScore >= 50) return 'bg-yellow-100 text-yellow-800';
     return 'bg-red-100 text-red-800';
@@ -324,11 +308,11 @@ const DocumentComparison: React.FC = () => {
                 {/* Summary and Similarity Score */}
                 <div className="border-l-4 border-blue-500 pl-4">
                   <h3 className="text-xl font-bold text-gray-900 mb-2">Comparison Summary</h3>
-                  <p className="text-gray-700 mb-3">{comparison.comparison_summary}</p>
+                  <p className="text-gray-700 mb-3">{comparison.summary}</p>
                   <div className="flex items-center space-x-2">
                     <span className="text-sm font-medium text-gray-600">Similarity Score:</span>
-                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${getSimilarityColor(comparison.similarity_score)}`}>
-                      {comparison.similarity_score}
+                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${getSimilarityColor(comparison.similarity_analysis?.overall_similarity_score)}`}>
+                      {comparison.similarity_analysis?.overall_similarity_score || 'N/A'}
                     </span>
                   </div>
                 </div>
@@ -340,87 +324,130 @@ const DocumentComparison: React.FC = () => {
                   </h4>
                   {comparison.shared_topics?.length > 0 ? (
                     <div className="space-y-3">
-                      {comparison.shared_topics.map((topic, index) => (
-                        <div key={index} className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                          <h5 className="font-medium text-blue-900 mb-1">{topic.topic}</h5>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
+                      {comparison.shared_topics.map((topic: any, index: number) => (
+                        <div key={index} className="border border-gray-200 rounded-lg p-4">
+                          <h5 className="font-medium text-gray-900 mb-2">{topic.topic}</h5>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
-                              <span className="font-medium text-blue-700">Document A:</span>
-                              <p className="text-blue-600">{topic.doc_a_coverage}</p>
+                              <p className="text-sm font-medium text-blue-700">Document A Coverage:</p>
+                              <p className="text-sm text-gray-600">{topic.coverage_in_a}</p>
                             </div>
                             <div>
-                              <span className="font-medium text-blue-700">Document B:</span>
-                              <p className="text-blue-600">{topic.doc_b_coverage}</p>
+                              <p className="text-sm font-medium text-green-700">Document B Coverage:</p>
+                              <p className="text-sm text-gray-600">{topic.coverage_in_b}</p>
                             </div>
                           </div>
-                          {topic.similarity && (
-                            <p className="text-sm text-blue-700 mt-2">
-                              <span className="font-medium">Similarity:</span> {topic.similarity}
-                            </p>
-                          )}
+                          <div className="mt-2">
+                            <span className={`inline-block px-2 py-1 rounded text-xs font-medium ${
+                              topic.similarity_level === 'high' ? 'bg-green-100 text-green-800' :
+                              topic.similarity_level === 'medium' ? 'bg-yellow-100 text-yellow-800' :
+                              'bg-red-100 text-red-800'
+                            }`}>
+                              Similarity: {topic.similarity_level}
+                            </span>
+                          </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-gray-500 italic">No shared topics found</p>
+                    <p className="text-gray-500">No shared topics identified</p>
                   )}
                 </div>
 
                 {/* Unique to Document A */}
                 <div>
                   <h4 className="text-lg font-semibold text-gray-800 mb-3">
-                    📄 Unique to Document A ({comparison.unique_to_doc_a?.length || 0})
+                    📄 Unique to Document A ({comparison.unique_to_a?.length || 0})
                   </h4>
-                  {comparison.unique_to_doc_a?.length > 0 ? (
+                  {comparison.unique_to_a?.length > 0 ? (
                     <div className="space-y-3">
-                      {comparison.unique_to_doc_a.map((topic, index) => (
+                      {comparison.unique_to_a.map((topic: any, index: number) => (
                         <div key={index} className="bg-green-50 border border-green-200 rounded-lg p-3">
                           <h5 className="font-medium text-green-900 mb-1">{topic.topic}</h5>
-                          <p className="text-sm text-green-700 mb-2">{topic.content}</p>
+                          <p className="text-sm text-green-700 mb-2">{topic.description}</p>
                           <p className="text-sm text-green-700">
-                            <span className="font-medium">Recommendation:</span> {topic.recommendation}
+                            <span className="font-medium">Value:</span> {topic.value_addition}
                           </p>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-gray-500 italic">No unique topics found in Document A</p>
+                    <p className="text-gray-500">No unique topics identified for Document A</p>
                   )}
                 </div>
 
                 {/* Unique to Document B */}
                 <div>
                   <h4 className="text-lg font-semibold text-gray-800 mb-3">
-                    📄 Unique to Document B ({comparison.unique_to_doc_b?.length || 0})
+                    📄 Unique to Document B ({comparison.unique_to_b?.length || 0})
                   </h4>
-                  {comparison.unique_to_doc_b?.length > 0 ? (
+                  {comparison.unique_to_b?.length > 0 ? (
                     <div className="space-y-3">
-                      {comparison.unique_to_doc_b.map((topic, index) => (
-                        <div key={index} className="bg-purple-50 border border-purple-200 rounded-lg p-3">
-                          <h5 className="font-medium text-purple-900 mb-1">{topic.topic}</h5>
-                          <p className="text-sm text-purple-700 mb-2">{topic.content}</p>
-                          <p className="text-sm text-purple-700">
-                            <span className="font-medium">Recommendation:</span> {topic.recommendation}
+                      {comparison.unique_to_b.map((topic: any, index: number) => (
+                        <div key={index} className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                          <h5 className="font-medium text-blue-900 mb-1">{topic.topic}</h5>
+                          <p className="text-sm text-blue-700 mb-2">{topic.description}</p>
+                          <p className="text-sm text-blue-700">
+                            <span className="font-medium">Value:</span> {topic.value_addition}
                           </p>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-gray-500 italic">No unique topics found in Document B</p>
+                    <p className="text-gray-500">No unique topics identified for Document B</p>
                   )}
                 </div>
 
                 {/* Recommendations */}
                 <div>
-                  <h4 className="text-lg font-semibold text-gray-800 mb-3">💡 Overall Recommendations</h4>
-                  <ul className="space-y-2">
-                    {comparison.recommendations?.map((recommendation, index) => (
-                      <li key={index} className="flex items-start">
-                        <span className="text-blue-600 mr-2">•</span>
-                        <span className="text-gray-700">{recommendation}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <h4 className="text-lg font-semibold text-gray-800 mb-3">
+                    💡 Recommendations
+                  </h4>
+                  <div className="space-y-3">
+                    {/* Synergy Opportunities */}
+                    {comparison.recommendations.synergy_opportunities?.length > 0 && (
+                      <div className="mb-4">
+                        <h5 className="font-medium text-gray-700 mb-2">Synergy Opportunities</h5>
+                        {comparison.recommendations.synergy_opportunities.map((recommendation: any, index: number) => (
+                          <div key={index} className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
+                            <p className="text-sm text-yellow-800">
+                              {typeof recommendation === 'string' ? recommendation : recommendation.opportunity || 'Recommendation'}
+                            </p>
+                            {recommendation.implementation_details && (
+                              <p className="text-xs text-yellow-600 mt-1">
+                                Details: {recommendation.implementation_details}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    
+                    {/* Improvement Suggestions */}
+                    {comparison.recommendations.improvement_suggestions?.length > 0 && (
+                      <div>
+                        <h5 className="font-medium text-gray-700 mb-2">Improvement Suggestions</h5>
+                        {comparison.recommendations.improvement_suggestions.map((suggestion: any, index: number) => (
+                          <div key={index} className="bg-orange-50 border border-orange-200 rounded-lg p-3">
+                            <p className="text-sm text-orange-800">
+                              <span className="font-medium">{suggestion.document}:</span> {suggestion.suggestion}
+                            </p>
+                            <p className="text-xs text-orange-600 mt-1">
+                              Expected Impact: {suggestion.expected_impact}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    
+                    {/* Integration Strategy */}
+                    {comparison.recommendations.integration_strategy && (
+                      <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                        <h5 className="font-medium text-blue-700 mb-2">Integration Strategy</h5>
+                        <p className="text-sm text-blue-800">{comparison.recommendations.integration_strategy}</p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

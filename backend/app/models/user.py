@@ -11,6 +11,12 @@ class User(Base):
     password_hash = Column(String, nullable=False)
     name = Column(String, nullable=False)
     department = Column(String, nullable=True)
+    # Student-only fields (optional for teachers).
+    branch = Column(String, nullable=True)
+    year = Column(Integer, nullable=True)
+    section = Column(String, nullable=True)
+    roll_number = Column(String, nullable=True)
+    role = Column(String, nullable=False, default="teacher")
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

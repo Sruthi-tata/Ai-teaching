@@ -23,6 +23,7 @@ const RegisterForm: React.FC = () => {
   } = useForm<RegisterForm>();
 
   const password = watch('password');
+  const selectedRole = watch('role');
 
   const onSubmit = async (data: RegisterForm) => {
     try {
@@ -42,10 +43,10 @@ const RegisterForm: React.FC = () => {
     <div className="max-w-md w-full space-y-8">
       <div>
         <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-          Faculty Registration
+          Account Registration
         </h2>
         <p className="mt-2 text-center text-sm text-gray-600">
-          Create your AI Teaching Assistant account
+          Create your teacher or student account
         </p>
       </div>
       
@@ -88,16 +89,120 @@ const RegisterForm: React.FC = () => {
           </div>
 
           <div>
-            <label htmlFor="department" className="block text-sm font-medium text-gray-700">
-              Department (Optional)
+            <label htmlFor="role" className="block text-sm font-medium text-gray-700">
+              Account Role
             </label>
-            <input
-              {...register('department')}
-              type="text"
+            <select
+              {...register('role', { required: 'Role is required' })}
               className="mt-1 input-field"
-              placeholder="Enter your department"
-            />
+              defaultValue="teacher"
+            >
+              <option value="teacher">Teacher</option>
+              <option value="student">Student</option>
+            </select>
+            {errors.role && (
+              <p className="mt-1 text-sm text-red-600">{errors.role.message}</p>
+            )}
           </div>
+
+          {selectedRole !== 'student' && (
+            <div>
+              <label htmlFor="department" className="block text-sm font-medium text-gray-700">
+                Department (Optional)
+              </label>
+              <input
+                {...register('department')}
+                type="text"
+                className="mt-1 input-field"
+                placeholder="Enter your department"
+              />
+            </div>
+          )}
+
+          {selectedRole === 'student' && (
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="branch" className="block text-sm font-medium text-gray-700">
+                  Branch
+                </label>
+                <select
+                  {...register(
+                    'branch',
+                    selectedRole === 'student' ? { required: 'Branch is required' } : {}
+                  )}
+                  className="mt-1 input-field"
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Select branch
+                  </option>
+                  {['CSC', 'CSM', 'ECE', 'EEE', 'IT', 'Civil', 'Mechanical'].map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+                {errors.branch && <p className="mt-1 text-sm text-red-600">{errors.branch.message}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="year" className="block text-sm font-medium text-gray-700">
+                  Year
+                </label>
+                <select
+                  {...register('year', selectedRole === 'student' ? { required: 'Year is required' } : {})}
+                  className="mt-1 input-field"
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Select year
+                  </option>
+                  {[1, 2, 3, 4].map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+                {errors.year && <p className="mt-1 text-sm text-red-600">{errors.year.message}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="section" className="block text-sm font-medium text-gray-700">
+                  Section
+                </label>
+                <select
+                  {...register('section', selectedRole === 'student' ? { required: 'Section is required' } : {})}
+                  className="mt-1 input-field"
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Select section
+                  </option>
+                  {['A', 'B', 'C', 'D'].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                {errors.section && <p className="mt-1 text-sm text-red-600">{errors.section.message}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="roll_number" className="block text-sm font-medium text-gray-700">
+                  Roll Number
+                </label>
+                <input
+                  {...register('roll_number', selectedRole === 'student' ? { required: 'Roll number is required' } : {})}
+                  type="text"
+                  className="mt-1 input-field"
+                  placeholder="Enter your roll number"
+                />
+                {errors.roll_number && (
+                  <p className="mt-1 text-sm text-red-600">{errors.roll_number.message}</p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div>
             <label htmlFor="password" className="block text-sm font-medium text-gray-700">

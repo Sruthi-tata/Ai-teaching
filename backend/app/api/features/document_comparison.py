@@ -9,7 +9,7 @@ from ...services import rag_service, llm_service
 router = APIRouter()
 
 
-@router.post("", response_model=FeatureResponse)
+@router.post("/compare", response_model=FeatureResponse)
 async def compare_documents(
     request: DocumentComparisonRequest,
     current_user: User = Depends(get_current_active_user),

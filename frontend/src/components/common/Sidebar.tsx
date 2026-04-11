@@ -9,8 +9,11 @@ import {
   Search,
   GitCompare,
   ClipboardList,
+  BarChart3,
+  ClipboardCheck,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -32,10 +35,19 @@ const sidebarItems: SidebarItem[] = [
   { name: 'Content Gap Detector', path: '/content-gap', icon: Search },
   { name: 'Document Comparison', path: '/document-comparison', icon: GitCompare },
   { name: 'Assignment Generator', path: '/assignment-generator', icon: ClipboardList },
+  { name: 'Exam Submissions', path: '/teacher-submissions', icon: ClipboardCheck },
 ];
 
 const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const location = useLocation();
+  const { user } = useAuth();
+  const isTeacher = user?.role === 'teacher';
+  const itemsToRender = isTeacher
+    ? sidebarItems
+    : [
+        { name: 'Student Exams', path: '/student-exams', icon: ClipboardList },
+        { name: 'View Results', path: '/student-results', icon: BarChart3 },
+      ];
 
   return (
     <>
@@ -67,7 +79,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
         <nav className="mt-5 px-2">
           <div className="space-y-1">
-            {sidebarItems.map((item) => {
+            {itemsToRender.map((item) => {
               const Icon = item.icon;
               const isActive = location.pathname === item.path;
 

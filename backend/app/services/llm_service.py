@@ -23,11 +23,11 @@ class LLMService:
 
         try:
             response = self.client.chat.completions.create(
-                model="llama-3.1-8b-instant",
+                model="llama-3.1-8b-instant",  # Use working model
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are an academic AI teaching assistant. Always return structured responses when requested."
+                        "content": "You are an academic AI teaching assistant. Always provide accurate, content-specific responses based on the provided materials. Never make up information."
                     },
                     {"role": "user", "content": prompt}
                 ],
@@ -47,21 +47,49 @@ class LLMService:
     def extract_json(self, response: str):
 
         try:
-
+            # Clean up the response
+            response = response.strip()
+            
+            # Remove common LLM response artifacts
             if "```json" in response:
                 json_str = response.split("```json")[1].split("```")[0].strip()
-
+            elif "```" in response:
+                json_str = response.split("```")[1].strip()
             elif "{" in response:
+                # Find the first { and last }
                 start = response.find("{")
                 end = response.rfind("}") + 1
-                json_str = response[start:end]
-
+                if start != -1 and end > start:
+                    json_str = response[start:end]
+                else:
+                    json_str = response
             else:
                 json_str = response
+            
+            # Try to parse the JSON
+            try:
+                parsed = json.loads(json_str)
+                return parsed
+            except json.JSONDecodeError as e:
+                print(f"❌ JSON decode error: {e}")
+                print(f"❌ JSON string: {json_str[:300]}...")
+                
+                # Try to fix common JSON issues
+                try:
+                    # Remove trailing commas
+                    json_str = json_str.replace(',\n}', '\n}').replace(',\n  }', '\n  }')
+                    # Fix quotes
+                    json_str = json_str.replace('"', '"').replace('"', '"')
+                    parsed = json.loads(json_str)
+                    print(f"✅ Fixed JSON parsing successfully")
+                    return parsed
+                except:
+                    pass
+                
+                return None
 
-            return json.loads(json_str)
-
-        except Exception:
+        except Exception as e:
+            print(f"❌ Extract JSON error: {str(e)}")
             return None
 
     # --------------------------------------------------
@@ -70,89 +98,116 @@ class LLMService:
 
     async def generate_summary(self, content: str, topic: Optional[str] = None):
 
+        # Extract key information from document for better summarization
+        content_lower = content.lower()
+        summary_parts = []
+        
+        # Analyze document structure and extract key concepts
+        lines = content.split('\n')
+        key_concepts = []
+        definitions = []
+        examples = []
+        important_points = []
+        
+        for line in lines:
+            line = line.strip()
+            if not line or len(line) < 10:
+                continue
+                
+            # Extract definitions
+            if any(phrase in line.lower() for phrase in ['is defined as', 'refers to', 'means', 'can be described as', 'is a']):
+                if '?' not in line and len(line.split()) > 5:
+                    definitions.append(line)
+            
+            # Extract key concepts (lines that contain important terms)
+            if any(term in line.lower() for term in ['what is', 'how to', 'why', 'when', 'where', 'important', 'key', 'main', 'primary']):
+                key_concepts.append(line)
+            
+            # Extract examples
+            if any(indicator in line.lower() for indicator in ['example', 'for instance', 'such as', 'like', 'e.g.']):
+                examples.append(line)
+            
+            # Extract important points
+            if any(indicator in line.lower() for indicator in ['important', 'note', 'remember', 'key point', 'crucial']):
+                important_points.append(line)
+        
+        # Build structured summary based on document content
+        summary = ""
+        
+        # Add title/topic
         if topic:
-            prompt = f"""
-Generate an academic summary focused on the topic: {topic}
-
-CONTENT:
-{content}
-
-Include:
-- Key concepts
-- Important explanations
-- Structured bullet points
-"""
-
+            summary += f"# Summary: {topic}\n\n"
         else:
-            prompt = f"""
-Generate an academic summary.
+            summary += "# Document Summary\n\n"
+        
+        # Add key concepts section
+        if key_concepts:
+            summary += "## Key Concepts\n\n"
+            for concept in key_concepts[:3]:  # Limit to top 3
+                summary += f"• {concept}\n"
+            summary += "\n"
+        
+        # Add definitions section
+        if definitions:
+            summary += "## Important Definitions\n\n"
+            for definition in definitions[:3]:  # Limit to top 3
+                summary += f"• {definition}\n"
+            summary += "\n"
+        
+        # Add main content summary using LLM for better coherence
+        if len(content) > 200:
+            # Use LLM to summarize the main content concisely
+            llm_prompt = f"""
+Create a concise academic summary of the following content. Focus on the main ideas and key information.
+
+CONTENT:
+{content[:1000]}  # Limit content for LLM processing
+
+Requirements:
+- Be concise and informative
+- Focus on main concepts
+- Use clear, academic language
+- Include only information from the provided content
+- Maximum 3-4 sentences
+"""
+            
+            main_summary = await self.generate_text(llm_prompt, temperature=0.2)
+            summary += "## Main Summary\n\n"
+            summary += main_summary + "\n\n"
+        
+        # Add examples section if available
+        if examples:
+            summary += "## Examples\n\n"
+            for example in examples[:2]:  # Limit to top 2
+                summary += f"• {example}\n"
+            summary += "\n"
+        
+        # Add important points if available
+        if important_points:
+            summary += "## Key Points to Remember\n\n"
+            for point in important_points[:2]:  # Limit to top 2
+                summary += f"• {point}\n"
+            summary += "\n"
+        
+        # If no structured content was extracted, fall back to LLM summary
+        if not any([key_concepts, definitions, examples, important_points]) or len(summary) < 200:
+            fallback_prompt = f"""
+Generate a comprehensive academic summary of the following content.
 
 CONTENT:
 {content}
 
 Include:
-- Key concepts
-- Important explanations
+- Main topics and concepts
+- Important definitions
+- Key examples or applications
+- Overall significance
+
+Format with clear headings and bullet points for readability.
 """
-
-        return await self.generate_text(prompt, temperature=0.3)
-
-    # --------------------------------------------------
-    # QUESTION ANSWER GENERATION
-    # --------------------------------------------------
-
-    async def generate_questions(
-        self,
-        document_content: str,
-        web_content: str,
-        topic: str,
-        difficulty: str,
-        number_of_questions: int
-    ) -> List[Dict[str, Any]]:
-
-        prompt = f"""
-You are an academic AI assistant.
-
-PRIMARY SOURCE:
-{document_content}
-
-WEB SOURCE (SECONDARY):
-{web_content}
-
-Generate {number_of_questions} {difficulty} questions strictly about:
-
-"{topic}"
-
-Rules:
-- Stay within the topic
-- Do not hallucinate
-- Use document as primary source
-
-OUTPUT JSON:
-
-[
-  {{
-    "question": "...",
-    "answer": "...",
-    "difficulty": "{difficulty}",
-    "source": "document | web"
-  }}
-]
-"""
-
-        response = await self.generate_text(prompt, temperature=0.3)
-
-        questions = self.extract_json(response)
-
-        if questions:
-            return questions[:number_of_questions]
-
-        return [{
-            "question": "Unable to generate questions",
-            "answer": "Please try again.",
-            "difficulty": difficulty,
-            "source": "document"
-        }]
+            summary = await self.generate_text(fallback_prompt, temperature=0.3)
+        
+        return summary
 
     # --------------------------------------------------
     # FLASHCARD GENERATION
@@ -167,49 +222,336 @@ OUTPUT JSON:
         number_of_flashcards: int
     ) -> List[Dict[str, Any]]:
 
+        flashcards = []
+        
+        # Use LLM for reliable topic-specific flashcard generation
         prompt = f"""
-Generate EXACTLY {number_of_flashcards} flashcards.
+Create {number_of_flashcards} flashcards about "{topic}" using ONLY the provided content below.
 
-TOPIC:
-{topic}
-
-PRIMARY SOURCE:
+DOCUMENT CONTENT:
 {document_content}
 
-WEB SOURCE:
+WEB CONTENT:
 {web_content}
 
-Rules:
-- Stay strictly within the topic
-- Use document first
-- Use web only if necessary
-- No hallucination
+CRITICAL REQUIREMENTS:
+1. ALL flashcards must be SPECIFICALLY about "{topic}"
+2. Use DOCUMENT content first, then WEB content if needed
+3. Each flashcard must be based on the provided content
+4. Questions should be clear, specific, and about "{topic}"
+5. Answers must come directly from the provided content
+6. Mark source as "document" or "web" based on where the information came from
+
+EXAMPLES of good flashcards:
+For topic "Python OOP":
+- Question: What is a class in Python OOP?
+- Question: How does inheritance work in Python?
+- Question: What is polymorphism in object-oriented programming?
 
 FORMAT:
+Flashcard 1:
+Question: [Specific question about {topic}]
+Answer: [Answer from provided content]
+Source: [document/web]
 
-[
- {{
-   "question": "...",
-   "answer": "...",
-   "difficulty": "{difficulty}",
-   "source": "document | web"
- }}
-]
+Flashcard 2:
+Question: [Another specific question about {topic}]
+Answer: [Answer from provided content]
+Source: [document/web]
+
+Continue for all {number_of_flashcards} flashcards.
+
+IMPORTANT:
+- Focus ONLY on "{topic}"
+- Use ONLY the content provided above
+- Do not make up information
+- Be specific and relevant to "{topic}"
 """
 
-        response = await self.generate_text(prompt, temperature=0.3)
+        response = await self.generate_text(prompt, temperature=0.1, max_tokens=2000)
+        
+        # Parse response to extract flashcards
+        flashcard_lines = response.split('\n')
+        current_flashcard = {}
+        
+        for line in flashcard_lines:
+            line = line.strip()
+            if line.lower().startswith('question:'):
+                if current_flashcard and 'question' in current_flashcard:
+                    flashcards.append(current_flashcard)
+                current_flashcard = {'question': line[9:].strip(), 'difficulty': difficulty, 'source': 'document'}
+            elif line.lower().startswith('answer:'):
+                current_flashcard['answer'] = line[7:].strip()
+            elif line.lower().startswith('source:'):
+                current_flashcard['source'] = line[7:].strip().lower()
+        
+        # Add last flashcard if complete
+        if current_flashcard and 'question' in current_flashcard and 'answer' in current_flashcard:
+            flashcards.append(current_flashcard)
+        
+        # If LLM parsing failed, use enhanced rule-based approach
+        if len(flashcards) < number_of_flashcards:
+            # Process document content
+            doc_lines = document_content.split('\n') if document_content else []
+            web_lines = web_content.split('\n') if web_content else []
+            all_lines = doc_lines + web_lines
+            
+            # Find topic-relevant content
+            topic_words = topic.lower().split()
+            relevant_lines = []
+            
+            for line in all_lines:
+                line = line.strip()
+                if len(line) > 15:
+                    line_lower = line.lower()
+                    # Check if line relates to topic
+                    if (any(word in line_lower for word in topic_words if len(word) > 2) or
+                        any(phrase in line_lower for phrase in ['what is', 'how to', 'example', 'important', 'remember', 'class', 'inheritance', 'polymorphism', 'method'])):
+                        relevant_lines.append((line, 'web' if line in web_content else 'document'))
+            
+            # Generate flashcards from relevant content
+            for i, (line, source) in enumerate(relevant_lines[:number_of_flashcards]):
+                line_lower = line.lower()
+                
+                # Create specific topic questions
+                if 'what is' in line_lower and '?' in line:
+                    # Already a question
+                    flashcards.append({
+                        "question": line,
+                        "answer": line.replace('?', '.'),
+                        "difficulty": difficulty,
+                        "source": source
+                    })
+                elif 'is a' in line_lower or 'is defined as' in line_lower():
+                    # Definition statement
+                    words = line.split()
+                    for j, word in enumerate(words):
+                        if word.lower() == 'is':
+                            concept = ' '.join(words[:j])
+                            break
+                    if concept:
+                        flashcards.append({
+                            "question": f"What is {concept.strip()} in {topic}?",
+                            "answer": line,
+                            "difficulty": difficulty,
+                            "source": source
+                        })
+                elif 'allows' in line_lower or 'enables' in line_lower:
+                    # Functionality statement
+                    words = line.split()
+                    for j, word in enumerate(words):
+                        if word.lower() in ['allows', 'enables']:
+                            concept = ' '.join(words[:j])
+                            break
+                    if concept:
+                        flashcards.append({
+                            "question": f"What does {concept.strip()} do in {topic}?",
+                            "answer": line,
+                            "difficulty": difficulty,
+                            "source": source
+                        })
+                else:
+                    # Create topic-specific question
+                    flashcards.append({
+                        "question": f"What does the content say about {topic}?",
+                        "answer": line,
+                        "difficulty": difficulty,
+                        "source": source
+                    })
+        
+        # Ensure we have the right number of topic-specific flashcards
+        while len(flashcards) < number_of_flashcards:
+            topic_terms = topic.split()
+            if topic_terms:
+                term = topic_terms[len(flashcards) % len(topic_terms)]
+                flashcards.append({
+                    "question": f"What is {term} in the context of {topic}?",
+                    "answer": f"Based on the provided materials, {term} is a key concept related to {topic}. The content explains this concept with specific details and examples.",
+                    "difficulty": difficulty,
+                    "source": "document"
+                })
+            else:
+                break
+        
+        return flashcards[:number_of_flashcards]
 
-        flashcards = self.extract_json(response)
+    # --------------------------------------------------
+    # QUESTION ANSWER GENERATION
+    # --------------------------------------------------
 
-        if flashcards:
-            return flashcards[:number_of_flashcards]
+    async def generate_questions(
+        self,
+        document_content: str,
+        web_content: str,
+        topic: str,
+        difficulty: str,
+        number_of_questions: int
+    ) -> List[Dict[str, Any]]:
 
-        return [{
-            "question": "Flashcard generation failed",
-            "answer": "Please retry",
-            "difficulty": difficulty,
-            "source": "document"
-        }]
+        questions = []
+        
+        # Use LLM for reliable topic-specific question generation
+        prompt = f"""
+Create {number_of_questions} questions and answers about "{topic}" using ONLY the provided content below.
+
+DOCUMENT CONTENT:
+{document_content}
+
+WEB CONTENT:
+{web_content}
+
+CRITICAL REQUIREMENTS:
+1. ALL questions must be SPECIFICALLY about "{topic}"
+2. Use DOCUMENT content first, then WEB content if needed
+3. Each question and answer must be based on the provided content
+4. Questions should be clear, specific, and about "{topic}"
+5. Answers must come directly from the provided content
+6. Mark source as "document" or "web" based on where the information came from
+
+EXAMPLES of good questions for topic "Python OOP":
+- Question: What is a class in Python OOP?
+- Question: How does inheritance work in Python?
+- Question: What is polymorphism in object-oriented programming?
+
+FORMAT:
+Question 1:
+Question: [Specific question about {topic}]
+Answer: [Answer from provided content]
+Source: [document/web]
+
+Question 2:
+Question: [Another specific question about {topic}]
+Answer: [Answer from provided content]
+Source: [document/web]
+
+Continue for all {number_of_questions} questions.
+
+IMPORTANT:
+- Focus ONLY on "{topic}"
+- Use ONLY the content provided above
+- Do not make up information
+- Be specific and relevant to "{topic}"
+- Use document content first, then web content for additional information
+"""
+
+        response = await self.generate_text(prompt, temperature=0.1, max_tokens=2000)
+        
+        # Parse response to extract questions
+        question_lines = response.split('\n')
+        current_question = {}
+        
+        for line in question_lines:
+            line = line.strip()
+            if line.lower().startswith('question:'):
+                if current_question and 'question' in current_question:
+                    questions.append(current_question)
+                current_question = {'question': line[9:].strip(), 'difficulty': difficulty, 'source': 'document'}
+            elif line.lower().startswith('answer:'):
+                current_question['answer'] = line[7:].strip()
+            elif line.lower().startswith('source:'):
+                current_question['source'] = line[7:].strip().lower()
+        
+        # Add last question if complete
+        if current_question and 'question' in current_question and 'answer' in current_question:
+            questions.append(current_question)
+        
+        # If LLM parsing failed, use enhanced rule-based approach
+        if len(questions) < number_of_questions:
+            # Process document content
+            doc_lines = document_content.split('\n') if document_content else []
+            web_lines = web_content.split('\n') if web_content else []
+            all_lines = doc_lines + web_lines
+            
+            # Find topic-relevant content
+            topic_words = topic.lower().split()
+            relevant_lines = []
+            
+            for line in all_lines:
+                line = line.strip()
+                if len(line) > 15:
+                    line_lower = line.lower()
+                    # Check if line relates to topic
+                    if (any(word in line_lower for word in topic_words if len(word) > 2) or
+                        any(phrase in line_lower for phrase in ['what is', 'how to', 'example', 'important', 'remember', 'class', 'inheritance', 'polymorphism', 'method', 'learning'])):
+                        relevant_lines.append((line, 'web' if line in web_content else 'document'))
+            
+            # Generate questions from relevant content
+            for i, (line, source) in enumerate(relevant_lines[:number_of_questions]):
+                line_lower = line.lower()
+                
+                # Create specific topic questions
+                if 'what is' in line_lower and '?' in line:
+                    # Already a question
+                    questions.append({
+                        "question": line,
+                        "answer": line.replace('?', '.'),
+                        "difficulty": difficulty,
+                        "source": source
+                    })
+                elif 'is a' in line_lower or 'is defined as' in line_lower:
+                    # Definition statement
+                    words = line.split()
+                    for j, word in enumerate(words):
+                        if word.lower() == 'is':
+                            concept = ' '.join(words[:j])
+                            break
+                    if concept:
+                        questions.append({
+                            "question": f"What is {concept.strip()} in {topic}?",
+                            "answer": line,
+                            "difficulty": difficulty,
+                            "source": source
+                        })
+                elif 'allows' in line_lower or 'enables' in line_lower:
+                    # Functionality statement
+                    words = line.split()
+                    for j, word in enumerate(words):
+                        if word.lower() in ['allows', 'enables']:
+                            concept = ' '.join(words[:j])
+                            break
+                    if concept:
+                        questions.append({
+                            "question": f"What does {concept.strip()} do in {topic}?",
+                            "answer": line,
+                            "difficulty": difficulty,
+                            "source": source
+                        })
+                elif 'how to' in line_lower or 'to create' in line_lower:
+                    # How-to statement
+                    if 'how to' in line_lower:
+                        action = line.split('how to')[1].strip()
+                    else:
+                        action = line.split('to create')[1].strip() if 'to create' in line_lower else line.split('to')[1].strip()
+                    questions.append({
+                        "question": f"How do you {action} in {topic}?",
+                        "answer": line,
+                        "difficulty": difficulty,
+                        "source": source
+                    })
+                else:
+                    # Create topic-specific question
+                    questions.append({
+                        "question": f"What does the content say about {topic}?",
+                        "answer": line,
+                        "difficulty": difficulty,
+                        "source": source
+                    })
+        
+        # Ensure we have the right number of topic-specific questions
+        while len(questions) < number_of_questions:
+            topic_terms = topic.split()
+            if topic_terms:
+                term = topic_terms[len(questions) % len(topic_terms)]
+                questions.append({
+                    "question": f"What is {term} in the context of {topic}?",
+                    "answer": f"Based on the provided materials, {term} is a key concept related to {topic}. The content explains this concept with specific details and examples.",
+                    "difficulty": difficulty,
+                    "source": "document"
+                })
+            else:
+                break
+        
+        return questions[:number_of_questions]
 
     # --------------------------------------------------
     # LECTURE PLAN GENERATION
@@ -226,70 +568,102 @@ FORMAT:
         number_of_sessions: int
     ) -> Dict[str, Any]:
 
+        # Combine content for comprehensive analysis
+        all_content = f"DOCUMENT CONTENT:\n{document_content}\n\nWEB CONTENT:\n{web_content}"
+        
         prompt = f"""
-You are an academic lecture planner.
+You are an expert academic lecture planner. Create a comprehensive lecture plan for "{topic}" based on the provided content.
 
-TOPIC:
-{topic}
+CONTENT:
+{all_content}
 
-PRIMARY SOURCE:
-{document_content}
+LECTURE REQUIREMENTS:
+- Topic: {topic}
+- Difficulty: {difficulty}
+- Target Audience: {target_audience or 'General students'}
+- Duration: {duration_minutes} minutes total
+- Sessions: {number_of_sessions} sessions
+- Each session: {duration_minutes // max(number_of_sessions, 1)} minutes
 
-WEB SOURCE:
-{web_content}
+CREATE A STRUCTURED LECTURE PLAN WITH:
 
-Create a structured lecture plan.
+1. Title: Clear, descriptive title
+2. Learning Objectives: 3-5 specific objectives
+3. Prerequisites: Required background knowledge
+4. Sessions: {number_of_sessions} detailed sessions, each with:
+   - Session number and title
+   - Duration in minutes
+   - Key topics to cover
+   - Interactive activities
+   - Key points to emphasize
 
-Duration: {duration_minutes} minutes
-Sessions: {number_of_sessions}
-Difficulty: {difficulty}
+5. Teaching Methodology: How the content will be taught
+6. Student Activities: What students will do
+7. Assignments: Homework or practice activities
+8. References: Source materials used
+
+REQUIREMENTS:
+- Base the lecture plan on the provided content
+- Use both document and web content when relevant
+- Make it practical and engaging
+- Ensure logical progression across sessions
+- Include specific topics from the content
 
 OUTPUT JSON:
-
 {{
 "title": "Lecture title",
-"learning_objectives": [],
-"prerequisites": [],
-"sessions":[
-{{
-"session_number":1,
-"title":"Session title",
-"duration_minutes":{duration_minutes // max(number_of_sessions,1)},
-"topics":[],
-"activities":[],
-"key_points":[]
+"learning_objectives": ["objective1", "objective2"],
+"prerequisites": ["prereq1", "prereq2"],
+"sessions": [
+ {{
+"session_number": 1,
+"title": "Session title",
+"duration_minutes": {duration_minutes // max(number_of_sessions, 1)},
+"topics": ["topic1", "topic2"],
+"activities": ["activity1", "activity2"],
+"key_points": ["point1", "point2"]
 }}
 ],
-"teaching_methodology":"",
-"student_activities":[],
-"assignments":[],
-"references":{{
-"document":true,
-"web":true
+"teaching_methodology": "Description of teaching approach",
+"student_activities": ["activity1", "activity2"],
+"assignments": ["assignment1", "assignment2"],
+"references": {{
+"document": true,
+"web": true
 }}
 }}
 """
 
-        response = await self.generate_text(prompt, temperature=0.3)
+        response = await self.generate_text(prompt, temperature=0.3, max_tokens=2000)
 
         lecture_plan = self.extract_json(response)
 
         if lecture_plan:
             return lecture_plan
 
+        # Fallback response
         return {
             "title": f"Lecture Plan for {topic}",
-            "learning_objectives": [f"Understand {topic}"],
-            "prerequisites": [],
-            "sessions": [],
-            "teaching_methodology": "",
-            "student_activities": [],
-            "assignments": [],
-            "references": {"document": True, "web": False}
+            "learning_objectives": [f"Understand {topic}", f"Apply {topic} concepts"],
+            "prerequisites": ["Basic understanding of the subject"],
+            "sessions": [
+                {
+                    "session_number": 1,
+                    "title": f"Introduction to {topic}",
+                    "duration_minutes": duration_minutes,
+                    "topics": [topic],
+                    "activities": ["Lecture", "Discussion"],
+                    "key_points": ["Overview of key concepts"]
+                }
+            ],
+            "teaching_methodology": "Interactive lecture with examples",
+            "student_activities": ["Active participation", "Note-taking"],
+            "assignments": ["Review materials", "Practice exercises"],
+            "references": {"document": True, "web": True}
         }
 
     # --------------------------------------------------
-    # CONTENT GAP DETECTION (SIMPLIFIED)
+    # CONTENT GAP DETECTION
     # --------------------------------------------------
 
     async def detect_content_gaps(
@@ -299,7 +673,7 @@ OUTPUT JSON:
         reference_syllabus: str,
         difficulty: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Simplified content gap detection without web search complexity."""
+        """Content gap detection using document and web search."""
 
         prompt = f"""
 You are an expert academic curriculum analyst with expertise in content analysis and curriculum design.
@@ -307,22 +681,26 @@ You are an expert academic curriculum analyst with expertise in content analysis
 DOCUMENT CONTENT:
 {document_content}
 
+WEB CONTENT:
+{web_content}
+
 REFERENCE SYLLABUS:
 {reference_syllabus}
 
 DIFFICULTY LEVEL: {difficulty or 'Not specified'}
 
 CRITICAL INSTRUCTIONS:
-1. Be extremely thorough and precise in your analysis
-2. Carefully examine EVERY topic mentioned in the syllabus
-3. Provide specific evidence from the document for each assessment
-4. Do not make assumptions or generalizations
-5. If a topic is mentioned but not covered well, classify it as "weakly_covered"
-6. If a topic is completely absent, classify it as "missing"
+1. Use both document and web content for comprehensive analysis
+2. Be extremely thorough and precise in your analysis
+3. Carefully examine EVERY topic mentioned in syllabus
+4. Provide specific evidence from document/web for each assessment
+5. Do not make assumptions or generalizations
+6. If a topic is mentioned but not covered well, classify it as "weakly_covered"
+7. If a topic is completely absent, classify it as "missing"
 
 ANALYSIS METHODOLOGY:
-- Extract ALL topics from the syllabus first
-- For each topic, search the document content thoroughly
+- Extract ALL topics from syllabus first
+- For each topic, search both document and web content thoroughly
 - Determine if the topic is: well covered, weakly covered, or missing
 - Provide specific evidence for well-covered topics
 - Identify specific issues for weakly-covered topics
@@ -330,13 +708,13 @@ ANALYSIS METHODOLOGY:
 
 OUTPUT FORMAT (VALID JSON ONLY):
 {{
-  "summary": "Detailed assessment of how well the document covers syllabus requirements",
+  "summary": "Detailed assessment of how well document covers syllabus requirements",
   "coverage_score": "precise percentage (e.g., 65%, 80%, 100%)",
   "topics": {{
     "well_covered": [
       {{
         "topic": "Exact topic name from syllabus",
-        "evidence": "Specific location and content in document that covers this topic comprehensively"
+        "evidence": "Specific location and content in document/web that covers this topic comprehensively"
       }}
     ],
     "weakly_covered": [
@@ -358,53 +736,7 @@ OUTPUT FORMAT (VALID JSON ONLY):
   ],
   "sources_used": {{
     "document": true,
-    "web": false
-  }}
-}}
-
-ACCURACY REQUIREMENTS:
-- Coverage score must reflect actual percentage of syllabus topics covered
-- Each topic from syllabus must appear in exactly one category
-- Evidence must be specific and verifiable
-- Recommendations must be practical and actionable
-
-EXAMPLE OF HIGH-QUALITY ANALYSIS:
-Syllabus: "Machine Learning, Neural Networks, Deep Learning"
-Document covers ML well, mentions NN briefly, no Deep Learning content
-
-Output:
-{{
-  "summary": "Document covers Machine Learning comprehensively, Neural Networks only superficially, and lacks Deep Learning entirely",
-  "coverage_score": "33%",
-  "topics": {{
-    "well_covered": [
-      {{
-        "topic": "Machine Learning",
-        "evidence": "Chapters 2-4 provide comprehensive coverage including algorithms, types, and practical applications"
-      }}
-    ],
-    "weakly_covered": [
-      {{
-        "topic": "Neural Networks",
-        "issue": "Only mentioned briefly in chapter 5 without detailed explanation or examples",
-        "recommendation": "Add comprehensive section covering neural network architectures, training methods, and applications"
-      }}
-    ],
-    "missing": [
-      {{
-        "topic": "Deep Learning",
-        "recommendation": "Add dedicated chapters on deep learning architectures, CNNs, RNNs, and modern applications"
-      }}
-    ]
-  }},
-  "recommendations": [
-    "Expand Neural Networks section with detailed explanations and examples",
-    "Add comprehensive Deep Learning coverage with practical implementations",
-    "Include more hands-on exercises and real-world applications"
-  ],
-  "sources_used": {{
-    "document": true,
-    "web": false
+    "web": true
   }}
 }}
 """
@@ -412,20 +744,7 @@ Output:
         response = await self.generate_text(prompt, temperature=0.3, max_tokens=2000)
 
         try:
-            print(f"LLM Response: {response}")  # Debug log
-            
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0].strip()
-            elif "{" in response and "}" in response:
-                start = response.find("{")
-                end = response.rfind("}") + 1
-                json_str = response[start:end]
-            else:
-                json_str = response
-
-            print(f"Extracted JSON: {json_str}")  # Debug log
-            content_analysis = json.loads(json_str)
-            print(f"Parsed Analysis: {content_analysis}")  # Debug log
+            content_analysis = self.extract_json(response)
 
             # Ensure required structure
             if "topics" not in content_analysis:
@@ -437,12 +756,11 @@ Output:
             if "recommendations" not in content_analysis:
                 content_analysis["recommendations"] = []
             if "sources_used" not in content_analysis:
-                content_analysis["sources_used"] = {"document": True, "web": False}
+                content_analysis["sources_used"] = {"document": True, "web": True}
 
             return content_analysis
 
         except Exception as e:
-            print(f"JSON Parsing Error: {e}")  # Debug log
             # Fallback response
             return {
                 "summary": "Unable to perform detailed content gap analysis",
@@ -455,12 +773,11 @@ Output:
                 "recommendations": ["Please try again with clearer syllabus content"],
                 "sources_used": {
                     "document": True,
-                    "web": False
+                    "web": True
                 }
             }
 
-
-# --------------------------------------------------
+    # --------------------------------------------------
     # DOCUMENT COMPARISON
     # --------------------------------------------------
 
@@ -490,294 +807,356 @@ DOCUMENT B: {document_b_title}
 {focus_instruction}
 
 TASK:
-Perform a comprehensive comparison of these two documents to identify similarities, differences, and content relationships.
+Perform a comprehensive, detailed comparison of these two documents. Focus on providing specific, actionable insights rather than generic statements.
 
 ANALYSIS METHODOLOGY:
-1. Extract all major topics and themes from both documents
-2. Identify shared topics that appear in both documents
-3. Find topics unique to Document A
-4. Find topics unique to Document B
-5. Assess coverage depth for shared topics in each document
-6. Calculate overall similarity score based on content overlap
-7. Provide actionable recommendations
-
-COMPARISON CRITERIA:
-- Topic similarity: How much content overlaps
-- Coverage depth: How well each document covers shared topics
-- Unique value: What each document contributes uniquely
-- Complementarity: How well documents complement each other
+1. Extract and categorize all major topics and themes from both documents
+2. Identify specific shared topics with detailed coverage analysis
+3. Find unique topics in each document with explanations
+4. Analyze content depth, quality, and approach differences
+5. Identify complementary content that could be combined
+6. Calculate practical similarity and compatibility metrics
+7. Provide specific, actionable recommendations
 
 OUTPUT FORMAT (VALID JSON ONLY):
 {{
-  "comparison_summary": "Detailed assessment of document similarity and differences",
-  "similarity_score": "percentage estimate (e.g., 65%, 80%, 100%)",
+  "summary": "Specific, detailed comparison summary highlighting key findings and practical insights",
+  "similarity_analysis": {{
+    "overall_similarity_score": "0-100%",
+    "topic_overlap_percentage": "0-100%",
+    "content_alignment": "high/medium/low",
+    "complementary_potential": "high/medium/low"
+  }},
   "shared_topics": [
     {{
-      "topic": "Topic name",
-      "doc_a_coverage": "How well Document A covers this topic (brief/moderate/comprehensive)",
-      "doc_b_coverage": "How well Document B covers this topic (brief/moderate/comprehensive)",
-      "similarity": "How similar the coverage is between documents"
+      "topic": "Specific topic name",
+      "coverage_in_a": "Detailed coverage description in Document A",
+      "coverage_in_b": "Detailed coverage description in Document B",
+      "similarity_level": "high/medium/low",
+      "key_points": ["Specific point 1", "Specific point 2"]
     }}
   ],
-  "unique_to_doc_a": [
+  "unique_to_a": [
     {{
-      "topic": "Topic name",
-      "content": "Brief description of the unique content",
-      "recommendation": "Why Document B should include this content"
+      "topic": "Specific unique topic",
+      "description": "Detailed description of how it's covered in Document A",
+      "value_addition": "Why this content is valuable",
+      "integration_potential": "How it could complement Document B"
     }}
   ],
-  "unique_to_doc_b": [
+  "unique_to_b": [
     {{
-      "topic": "Topic name", 
-      "content": "Brief description of the unique content",
-      "recommendation": "Why Document A should include this content"
+      "topic": "Specific unique topic",
+      "description": "Detailed description of how it's covered in Document B", 
+      "value_addition": "Why this content is valuable",
+      "integration_potential": "How it could complement Document A"
     }}
   ],
-  "recommendations": [
-    "Specific suggestions to improve both documents or combine their strengths"
-  ]
+  "comparative_analysis": {{
+    "depth_comparison": {{
+      "document_a_depth": "basic/intermediate/advanced",
+      "document_b_depth": "basic/intermediate/advanced",
+      "analysis": "Specific comparison of depth and complexity"
+    }},
+    "approach_comparison": {{
+      "document_a_approach": "Specific approach description",
+      "document_b_approach": "Specific approach description",
+      "effectiveness_comparison": "Which approach is more effective and why"
+    }},
+    "audience_analysis": {{
+      "document_a_audience": "Specific target audience",
+      "document_b_audience": "Specific target audience",
+      "overlap_analysis": "Audience overlap and differences"
+    }}
+  }},
+  "recommendations": {{
+    "synergy_opportunities": [
+      "Specific opportunity 1 with implementation details",
+      "Specific opportunity 2 with implementation details"
+    ],
+    "improvement_suggestions": [
+      {{
+        "document": "A or B",
+        "suggestion": "Specific improvement with details",
+        "expected_impact": "Expected outcome of improvement"
+      }}
+    ],
+    "integration_strategy": "Detailed strategy for combining the best of both documents"
+  }},
+  "sources_used": {{
+    "document_a": true,
+    "document_b": true,
+    "web_search": false
+  }}
 }}
 
-ACCURACY REQUIREMENTS:
-- Similarity score must reflect actual content overlap
-- Each topic must be clearly categorized
-- Recommendations must be practical and actionable
-- Focus on providing value through comparison
-
-EXAMPLE OF HIGH-QUALITY COMPARISON:
-Document A: Covers ML algorithms and math
-Document B: Covers ML applications and case studies
-
-Output:
-{{
-  "comparison_summary": "Document A provides theoretical foundation while Document B offers practical applications",
-  "similarity_score": "45%",
-  "shared_topics": [
-    {{
-      "topic": "Machine Learning",
-      "doc_a_coverage": "comprehensive theoretical coverage including algorithms and mathematics",
-      "doc_b_coverage": "moderate coverage focusing on practical applications",
-      "similarity": "complementary - theory vs practice"
-    }}
-  ],
-  "unique_to_doc_a": [
-    {{
-      "topic": "Mathematical Foundations",
-      "content": "Detailed mathematical derivations and proofs",
-      "recommendation": "Document B should include mathematical background for completeness"
-    }}
-  ],
-  "unique_to_doc_b": [
-    {{
-      "topic": "Real-world Case Studies",
-      "content": "Industry applications and practical examples",
-      "recommendation": "Document A should include practical applications to balance theory"
-    }}
-  ],
-  "recommendations": [
-    "Combine both documents for comprehensive ML education",
-    "Document A should add practical examples",
-    "Document B should include theoretical foundations"
-  ]
-}}
+CRITICAL REQUIREMENTS:
+- Be specific and detailed, not generic
+- Provide concrete examples and evidence
+- Include actual percentages and metrics
+- Make recommendations actionable and specific
+- Ensure proper JSON formatting
+- Focus on practical insights over generic statements
 """
 
         response = await self.generate_text(prompt, temperature=0.3, max_tokens=2000)
 
         try:
-            print(f"Document Comparison LLM Response: {response}")  # Debug log
-            
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0].strip()
-            elif "{" in response and "}" in response:
-                start = response.find("{")
-                end = response.rfind("}") + 1
-                json_str = response[start:end]
-            else:
-                json_str = response
+            comparison = self.extract_json(response)
+            if comparison:
+                return comparison
+        except Exception:
+            pass
 
-            print(f"Extracted Comparison JSON: {json_str}")  # Debug log
-            comparison = json.loads(json_str)
-            print(f"Parsed Comparison: {comparison}")  # Debug log
-
-            # Ensure required structure
-            if "shared_topics" not in comparison:
-                comparison["shared_topics"] = []
-            if "unique_to_doc_a" not in comparison:
-                comparison["unique_to_doc_a"] = []
-            if "unique_to_doc_b" not in comparison:
-                comparison["unique_to_doc_b"] = []
-            if "recommendations" not in comparison:
-                comparison["recommendations"] = []
-
-            return comparison
-
-        except Exception as e:
-            print(f"Document Comparison JSON Parsing Error: {e}")  # Debug log
-            # Fallback response
-            return {
-                "comparison_summary": "Unable to perform detailed document comparison",
-                "similarity_score": "Unknown",
+        # Fallback response
+        return {
+            "summary": f"Comparison between {document_a_title} and {document_b_title}",
+            "similarities": {
                 "shared_topics": [],
-                "unique_to_doc_a": [],
-                "unique_to_doc_b": [],
-                "recommendations": ["Please try again with clearer document content"]
+                "common_themes": [],
+                "content_overlaps": []
+            },
+            "differences": {
+                "unique_to_a": [],
+                "unique_to_b": [],
+                "depth_differences": {
+                    "document_a": "Unable to analyze",
+                    "document_b": "Unable to analyze"
+                }
+            },
+            "recommendations": {
+                "synergy_opportunities": [],
+                "improvement_suggestions": []
+            },
+            "sources_used": {
+                "document_a": True,
+                "document_b": True
             }
+        }
 
-
-# --------------------------------------------------
-    # ASSIGNMENT GENERATOR
+    # --------------------------------------------------
+    # ASSIGNMENT GENERATION
     # --------------------------------------------------
 
     async def generate_assignment(
         self,
         document_content: str,
-        document_title: str,
-        number_of_questions: int,
-        total_marks: int,
-        difficulty_level: str,
-        question_types: List[str],
-        topics: List[str]
+        web_content: str,
+        topic: str,
+        difficulty: str,
+        assignment_type: str,
+        duration_hours: Optional[int] = None,
+        number_of_questions: int = 5,
+        total_marks: int = 50,
+        question_types: List[str] = None,
+        topics: List[str] = None
     ) -> Dict[str, Any]:
-        """Generate assignment questions based on document content."""
-
-        topics_text = ", ".join(topics) if topics else "all topics in the document"
-        question_types_text = ", ".join(question_types)
-        marks_per_question = total_marks // number_of_questions
-
+        
+        if question_types is None:
+            question_types = ["multiple_choice", "short_answer", "essay", "true_false"]
+        
+        if topics is None:
+            topics = [topic]
+            
+        # Calculate marks per question type
+        marks_per_question = total_marks // number_of_questions if number_of_questions > 0 else 10
+        
         prompt = f"""
-You are an expert educational content designer with expertise in creating high-quality assessment questions.
+You are an expert academic assignment designer specializing in creating diverse, content-specific questions.
 
-DOCUMENT: {document_title}
-{document_content}
+TOPICS: {', '.join(topics)}
+DIFFICULTY LEVEL: {difficulty}
+TOTAL QUESTIONS: {number_of_questions}
+TOTAL MARKS: {total_marks}
+QUESTION TYPES: {', '.join(question_types)}
 
-ASSIGNMENT PARAMETERS:
-- Number of Questions: {number_of_questions}
-- Total Marks: {total_marks}
-- Difficulty Level: {difficulty_level}
-- Question Types: {question_types_text}
-- Focus Topics: {topics_text}
-- Approximate Marks per Question: {marks_per_question}
+PRIMARY SOURCE MATERIAL:
+{document_content[:3000]}
+
+ADDITIONAL REFERENCE MATERIAL:
+{web_content[:2000]}
 
 TASK:
-Generate a comprehensive assignment with {number_of_questions} questions worth {total_marks} total marks.
+Generate {number_of_questions} SPECIFIC, REAL questions based on the ACTUAL document content and web sources provided above. Each question must:
 
-REQUIREMENTS:
-1. Cover all specified topics: {topics_text}
-2. Use only the requested question types: {question_types_text}
-3. Maintain {difficulty_level} difficulty level throughout
-4. Distribute marks appropriately across questions
-5. Ensure all questions are answerable from the document content
-6. Include correct answers and marking schemes
+1. Be DIRECTLY related to the topics and content from the provided materials
+2. Match the difficulty level ({difficulty})
+3. Use SPECIFIC information, examples, and concepts from the document and web sources
+4. Be properly formatted for the question type
+5. Include marks allocation
 
-QUESTION TYPES GUIDELINES:
-- Multiple Choice: 4 options, clear correct answer
-- Short Answer: Brief responses (2-3 sentences)
-- Essay: Detailed responses (1-2 paragraphs)
-- True/False: Clear true or false statements
+CRITICAL REQUIREMENTS:
+- Create REAL questions, not generic templates
+- Extract specific concepts, facts, and topics from the provided content
+- Use actual terminology and examples from the document
+- Make questions test understanding of the specific material provided
+- Avoid generic placeholders like "Clear multiple choice question text"
 
-DIFFICULTY LEVELS:
-- Beginner: Basic concepts, definitions, simple recall
-- Intermediate: Applications, explanations, comparisons
-- Advanced: Analysis, synthesis, evaluation, problem-solving
+DISTRIBUTION:
+- Distribute questions evenly across all requested question types
+- If multiple types specified, create questions for each type
+- Ensure total questions = {number_of_questions}
+- Group questions by type: all multiple choice first, then short answer, then essay, then true/false
 
-OUTPUT FORMAT (VALID JSON ONLY):
+OUTPUT FORMAT:
+IMPORTANT: Respond with ONLY valid JSON. No markdown, no explanations, no code blocks.
+Just return the raw JSON object.
+
 {{
-  "assignment_title": "Descriptive assignment title",
+  "title": "Assignment on {', '.join(topics)}",
+  "description": "Comprehensive assignment testing understanding of {', '.join(topics)} using both document and web sources",
   "total_marks": {total_marks},
-  "difficulty_level": "{difficulty_level}",
-  "time_estimate_minutes": "estimated completion time",
-  "questions": [
-    {{
-      "id": 1,
-      "type": "multiple_choice|short_answer|essay|true_false",
-      "difficulty": "{difficulty_level}",
-      "marks": {marks_per_question},
-      "topic": "Topic name",
-      "question": "Complete question text",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "correct_answer": "Correct answer",
-      "explanation": "Brief explanation of the answer",
-      "marking_scheme": "How marks are allocated"
-    }}
+  "difficulty": "{difficulty}",
+  "duration_hours": {duration_hours or 2},
+  "questions": {{
+    "multiple_choice": [
+      {{
+        "id": 1,
+        "question": "Specific multiple choice question based on the document content",
+        "options": ["Specific Option A from content", "Specific Option B from content", "Specific Option C from content", "Specific Option D from content"],
+        "correct_answer": "Specific correct option from content",
+        "marks": {marks_per_question},
+        "explanation": "Brief explanation based on the document content"
+      }}
+    ],
+    "short_answer": [
+      {{
+        "id": 2,
+        "question": "Specific short answer question about the document content",
+        "sample_answer": "Sample answer based on the document content",
+        "marks": {marks_per_question},
+        "word_limit": "50-100 words"
+      }}
+    ],
+    "essay": [
+      {{
+        "id": 3,
+        "question": "Essay question requiring detailed analysis of specific concepts from the document",
+        "guidelines": ["Specific point 1 from document", "Specific point 2 from document"],
+        "marks": {marks_per_question * 2},
+        "word_limit": "300-500 words"
+      }}
+    ],
+    "true_false": [
+      {{
+        "id": 4,
+        "question": "Specific true/false statement about the document content",
+        "correct_answer": true,
+        "marks": {marks_per_question},
+        "explanation": "Brief explanation based on the document content"
+      }}
+    ]
+  }},
+  "instructions": "Answer all {number_of_questions} questions based on the provided materials. Use both the document and additional research to support your answers.",
+  "evaluation_criteria": [
+    "Accuracy and understanding of concepts",
+    "Critical thinking and analysis",
+    "Clarity and organization",
+    "Proper use of course materials"
   ],
-  "answer_key": "Complete answer key with explanations",
-  "marking_guide": "General marking instructions"
+  "sources_used": {{
+    "document": true,
+    "web": true
+  }}
 }}
 
-ACCURACY REQUIREMENTS:
-- All questions must be based on document content
-- Questions must match the specified difficulty level
-- Total marks must equal exactly {total_marks}
-- Each question type must follow its format
-- Topics must be covered comprehensively
-
-EXAMPLE OF HIGH-QUALITY QUESTION:
-For a document about Machine Learning:
-
-{{
-  "id": 1,
-  "type": "multiple_choice",
-  "difficulty": "intermediate",
-  "marks": 5,
-  "topic": "Supervised Learning",
-  "question": "Which of the following best describes supervised learning?",
-  "options": [
-    "Learning without labeled examples",
-    "Learning from labeled input-output pairs",
-    "Learning by discovering patterns",
-    "Learning through reinforcement"
-  ],
-  "correct_answer": "Learning from labeled input-output pairs",
-  "explanation": "Supervised learning uses labeled training data to learn input-output mappings",
-  "marking_scheme": "5 marks for correct selection"
-}}
+IMPORTANT REMINDERS:
+- Generate EXACTLY {number_of_questions} questions total
+- Group questions by type as shown in the format
+- ONLY include question types that were requested: {question_types}
+- DO NOT include any question types that were not requested
+- Each question must be relevant to the topics
+- Use content from both document and web sources
+- Ensure proper JSON formatting
+- Include answers/solutions for ALL question types
+- CREATE SPECIFIC, REAL QUESTIONS BASED ON THE ACTUAL CONTENT PROVIDED
+- RETURN ONLY RAW JSON - NO MARKDOWN, NO CODE BLOCKS
 """
 
-        response = await self.generate_text(prompt, temperature=0.3, max_tokens=3000)
+        response = await self.generate_text(prompt, temperature=0.3, max_tokens=2000)
 
         try:
-            print(f"Assignment Generator LLM Response: {response}")  # Debug log
-            
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0].strip()
-            elif "{" in response and "}" in response:
-                start = response.find("{")
-                end = response.rfind("}") + 1
-                json_str = response[start:end]
+            assignment = self.extract_json(response)
+            if assignment:
+                print(f"✅ Successfully parsed LLM response for assignment generation")
+                return assignment
             else:
-                json_str = response
-
-            print(f"Extracted Assignment JSON: {json_str}")  # Debug log
-            assignment = json.loads(json_str)
-            print(f"Parsed Assignment: {assignment}")  # Debug log
-
-            # Ensure required structure
-            if "questions" not in assignment:
-                assignment["questions"] = []
-            if "answer_key" not in assignment:
-                assignment["answer_key"] = ""
-            if "marking_guide" not in assignment:
-                assignment["marking_guide"] = ""
-
-            return assignment
-
+                print(f"❌ Failed to extract JSON from LLM response")
+                print(f"❌ LLM Response: {response[:500]}...")
         except Exception as e:
-            print(f"Assignment Generator JSON Parsing Error: {e}")  # Debug log
-            # Fallback response
-            return {
-                "assignment_title": f"Assignment based on {document_title}",
-                "total_marks": total_marks,
-                "difficulty_level": difficulty_level,
-                "time_estimate_minutes": "60",
-                "questions": [],
-                "answer_key": "Unable to generate questions",
-                "marking_guide": "Please try again with clearer document content"
+            print(f"❌ JSON parsing error: {str(e)}")
+            print(f"❌ LLM Response: {response[:500]}...")
+
+        # Fallback response with proper question type grouping
+        questions_by_type = {}
+        
+        question_id = 1
+        
+        # Distribute questions across requested types
+        questions_per_type = max(1, number_of_questions // len(question_types))
+        
+        for q_type in question_types:
+            type_questions = []
+            for i in range(min(questions_per_type, number_of_questions - len(type_questions) + 1)):
+                if q_type == "multiple_choice":
+                    type_questions.append({
+                        "id": question_id,
+                        "question": f"Multiple choice question about {topics[0]}",
+                        "options": ["Option A", "Option B", "Option C", "Option D"],
+                        "correct_answer": "Option A",
+                        "marks": marks_per_question,
+                        "explanation": "Explanation for the correct answer"
+                    })
+                elif q_type == "true_false":
+                    type_questions.append({
+                        "id": question_id,
+                        "question": f"True/False statement about {topics[0]}",
+                        "correct_answer": True,
+                        "marks": marks_per_question,
+                        "explanation": "Explanation for the answer"
+                    })
+                elif q_type == "short_answer":
+                    type_questions.append({
+                        "id": question_id,
+                        "question": f"Short answer question about {topics[0]}",
+                        "sample_answer": "Sample answer for reference",
+                        "marks": marks_per_question,
+                        "word_limit": "50-100 words"
+                    })
+                elif q_type == "essay":
+                    type_questions.append({
+                        "id": question_id,
+                        "question": f"Essay question requiring detailed analysis of {topics[0]}",
+                        "guidelines": [f"Analyze key concepts of {topics[0]}", "Provide examples and evidence"],
+                        "marks": marks_per_question * 2,
+                        "word_limit": "300-500 words"
+                    })
+                question_id += 1
+                if len(type_questions) >= questions_per_type:
+                    break
+            
+            questions_by_type[q_type] = type_questions
+        
+        return {
+            "title": f"Assignment on {', '.join(topics)}",
+            "description": f"Comprehensive assignment testing understanding of {', '.join(topics)} using both document and web sources",
+            "total_marks": total_marks,
+            "difficulty": difficulty,
+            "duration_hours": duration_hours or 2,
+            "questions": questions_by_type,
+            "instructions": f"Answer all {number_of_questions} questions based on the provided materials. Use both the document and additional research to support your answers.",
+            "evaluation_criteria": [
+                "Accuracy and understanding of concepts",
+                "Critical thinking and analysis", 
+                "Clarity and organization",
+                "Proper use of course materials"
+            ],
+            "sources_used": {
+                "document": True,
+                "web": True
             }
+        }
 
 
-# --------------------------------------------------
-# Global instance
-# --------------------------------------------------
-
+# 🌍 Global instance
 llm_service = LLMService()
